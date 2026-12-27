@@ -19,6 +19,7 @@ use crate::{
     layout::{Layout, Parsed},
 };
 
+mod accepts_suffix;
 #[cfg(feature = "alloc")]
 mod concat;
 #[cfg(feature = "alloc")]

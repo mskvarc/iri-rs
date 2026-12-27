@@ -118,6 +118,7 @@ fn operate<S: Deref<Target = str>, C: Charset>(value: &Identifier<S, C, Full>, o
     let _ = value.normalized().normalized();
     let _ = value.normalized_for_scheme();
     let _ = value.concat("a%/\u{e9}#");
+    let _ = value.accepts_suffix("a%/\u{e9}#");
     let _ = (value.as_str() == other.as_str(), value.cmp(other), value.to_string());
     let mut owned = Identifier::compose(value.parts());
     let Parts {
@@ -345,7 +346,7 @@ fn outcome<S: Deref<Target = str>, C: Charset, F: Form>(result: Result<Identifie
 }
 
 /// `concat` of each valid prefix of `text` and `suffix` joined, with the rest, gives what `parse` of the joined text
-/// gives.
+/// gives, and `accepts_suffix` whether it succeeds.
 #[cfg(feature = "alloc")]
 fn concat_agrees<C: Charset, F: Form>(text: &str, suffix: &str) {
     let mut whole = String::from(text);
@@ -355,6 +356,7 @@ fn concat_agrees<C: Charset, F: Form>(text: &str, suffix: &str) {
         if let Ok(prefix) = Identifier::<&str, C, F>::parse(head) {
             let concatenated = outcome(prefix.concat(tail).map_err(|error| error.syntax_error()));
             assert_eq!(concatenated, outcome(Identifier::<&str, C, F>::parse(whole.as_str())), "{head:?} + {tail:?}");
+            assert_eq!(prefix.accepts_suffix(tail), concatenated.is_ok(), "{head:?} + {tail:?}");
             if let Ok(concatenated) = prefix.concat(tail) {
                 assert_eq!(components(&concatenated), components(&Identifier::<&str, C, F>::parse(whole.as_str()).unwrap()));
             }
@@ -406,6 +408,23 @@ fn concat_agrees_on_the_corpus() {
     }
 }
 
+/// Every authority and every end of a text that a suffix can still change, each cut at every place, with suffixes that
+/// continue it well and badly.
+#[cfg(feature = "alloc")]
+#[test]
+fn accepts_suffix_agrees_with_parse_where_a_suffix_changes_what_is_there() {
+    let texts = "a a1+ 1a a%41 \u{e9} . / // s: s:/ s:// s:a s:%41 ? # a? a# s://h s://h: s://h:8 s://u@ s://u@h:80 s://u:p@h s://%41 \
+        s://\u{e9} s://[::1] s://[::1]: s://[::1]:8 s://u@[v1.a:b] s://1.2.3.4 //h //h:1 //u:p@[::1]:1";
+    let suffixes = "a 1 : :: :a :1 :1a a:b 1:b %41:b \u{e9}:b a/b:c a?b:c a:b:c / // //h //h:a /h:1/p /// @ a@ a@h a:b@h:1 a@b@c @[::1] \
+        @[::1]:1x [::1] [::1]@h [::1 ] ]:1 %4 %zz@h \u{e9}@h \u{e000}@h \u{e000} ?\u{e000} #\u{e000} #a# ?a?b#c?d /% a: a://u@h:1/p?q#f \
+        a://h:x";
+    for text in texts.split(' ') {
+        for suffix in suffixes.split(' ').step_by(if cfg!(miri) { 5 } else { 1 }) {
+            every_concat(text, suffix);
+        }
+    }
+}
+
 #[cfg(feature = "alloc")]
 #[test]
 fn concat_keeps_the_given_text_in_errors() {
@@ -437,6 +456,11 @@ proptest::proptest! {
     #[test]
     fn concat_agrees_with_parse(text in generator::identifiers(), suffix in generator::identifiers()) {
         every_concat(&text, "");
+        every_concat(&text, &suffix);
+    }
+
+    #[test]
+    fn accepts_suffix_agrees_with_parse_on_delimiters(text in "[a1:/?#@%\\[\\]]{0,12}", suffix in "[a1:/?#@%\\[\\]]{0,12}") {
         every_concat(&text, &suffix);
     }
 

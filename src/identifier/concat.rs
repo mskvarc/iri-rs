@@ -17,7 +17,8 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// [`parse`](Identifier::parse) of the joined text gives. Where the identifier ends in its query or fragment, or in
     /// a path of 2 bytes or more after a scheme, an authority or a `/`, the suffix cannot change an earlier component,
     /// so only the suffix is scanned. Otherwise the joined text is. On an identifier from `parse_unchecked` of a text
-    /// that `parse` rejects, the result is unspecified, as its components are.
+    /// that `parse` rejects, the result is unspecified, as its components are. Where only the verdict counts,
+    /// [`accepts_suffix`](Identifier::accepts_suffix) gives it without an allocation.
     ///
     /// ```
     /// use iri_rs::Iri;
