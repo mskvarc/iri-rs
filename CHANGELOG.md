@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.1.0](https://github.com/mskvarc/iri-rs/compare/v5.0.0...v5.1.0) - 2026-12-27
+
+### Highlights
+
+- `accepts_suffix()` tells whether an identifier followed by a suffix is an identifier too, as a namespace followed by a local name often is. It gives the verdict of `concat()` without writing the joined text, so it doesn't allocate, and it works without the `alloc` feature.
+
+### Changes
+
+#### 🚀 Features
+
+- add `accepts_suffix`
+
 ## [5.0.0](https://github.com/mskvarc/iri-rs/releases/tag/v5.0.0) - 2026-12-27
 
 ### Highlights
