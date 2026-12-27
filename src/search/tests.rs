@@ -1,0 +1,107 @@
+use std::vec::Vec;
+
+use crate::search::{self, any_at, before, common_prefix, contains, count, find, rfind, same};
+
+/// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each set of up to two positions, and
+/// bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20, with at most one
+/// needle.
+fn texts() -> Vec<Vec<u8>> {
+    let (longest, pairs) = if cfg!(miri) { (20, false) } else { (80, true) };
+    let mut texts = Vec::new();
+    for len in 0..=longest {
+        texts.push(std::vec![b'a'; len]);
+        for first in 0..len {
+            let mut text = std::vec![b'a'; len];
+            text[first] = b'.';
+            texts.push(text.clone());
+            for second in (first + 1..len).filter(|_| pairs) {
+                let mut text = text.clone();
+                text[second] = b'.';
+                texts.push(text);
+            }
+        }
+        // Bytes next to the needle in value, which an inexact word test mistakes for it.
+        let mut text: Vec<u8> = (0..len).map(|at| [b'-', b'/', 0x80, 0xAE, b'.' ^ 1][at % 5]).collect();
+        texts.push(text.clone());
+        if len > 0 {
+            text[len / 2] = b'.';
+            texts.push(text);
+        }
+    }
+    texts
+}
+
+#[test]
+fn searches_agree_with_iterators() {
+    for text in texts() {
+        assert_eq!(find(&text, b'.'), text.iter().position(|&byte| byte == b'.'), "{text:?}");
+        assert_eq!(rfind(&text, b'.'), text.iter().rposition(|&byte| byte == b'.'), "{text:?}");
+        assert_eq!(contains(&text, b'.'), text.contains(&b'.'), "{text:?}");
+        let dots = text.iter().fold(0, |total, &byte| total + usize::from(byte == b'.'));
+        assert_eq!(count(&text, b'.'), dots, "{text:?}");
+        for stop in *b"/a" {
+            let expected = text.iter().take_while(|&&byte| byte != stop).any(|&byte| byte == b'.');
+            assert_eq!(before(&text, b'.', stop), expected, "{text:?} {stop}");
+        }
+        let expected: Vec<usize> = text.iter().enumerate().filter(|&(_, &byte)| byte == b'.').map(|(at, _)| at).collect();
+        let mut seen = Vec::new();
+        assert!(!any_at(&text, b'.', |at| {
+            seen.push(at);
+            false
+        }));
+        assert_eq!(seen, expected, "{text:?}");
+        if let Some(&last) = expected.last() {
+            assert!(any_at(&text, b'.', |at| at == last));
+        }
+    }
+}
+
+#[test]
+fn same_agrees_with_equality() {
+    for len in 0..=40usize {
+        let a: Vec<u8> = (0..len).map(|at| b'a' + u8::try_from(at % 26).unwrap()).collect();
+        assert!(same(&a, a.clone()));
+        for at in 0..len {
+            let mut b = a.clone();
+            b[at] ^= 0x20;
+            assert!(!same(&a, &b), "{len} {at}");
+        }
+        if len > 0 {
+            assert!(!same(&a, &a[..len - 1]));
+        }
+    }
+}
+
+#[test]
+fn holds_agrees_with_contains() {
+    for text in texts() {
+        assert_eq!(
+            search::holds(&text, *b"./a"),
+            [text.contains(&b'.'), text.contains(&b'/'), text.contains(&b'a')],
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn common_prefix_agrees_with_iterators() {
+    for text in texts() {
+        for len in [text.len(), text.len().saturating_sub(3), text.len() + 2] {
+            let mut other: Vec<u8> = text.iter().copied().take(len).collect();
+            other.resize(len, b'a');
+            for at in 0..=len.min(text.len()) {
+                if let Some(byte) = other.get_mut(at) {
+                    *byte ^= 1;
+                }
+                let expected = text.iter().zip(&other).take_while(|(x, y)| x == y).count();
+                assert_eq!(common_prefix(&text, &other), expected, "{text:?} {other:?}");
+                if let Some(byte) = other.get_mut(at) {
+                    *byte ^= 1;
+                }
+                if cfg!(miri) {
+                    break;
+                }
+            }
+        }
+    }
+}

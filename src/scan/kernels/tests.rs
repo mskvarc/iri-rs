@@ -1,0 +1,76 @@
+use proptest::prelude::{any, prop};
+
+use crate::{
+    scan::{
+        class::{DIGIT, HEX, PATH, QUERY, REG_NAME, SCHEME, SEGMENT, USER_INFO},
+        kernels::{
+            assert_agree,
+            runtime,
+            scalar::{swar, table},
+        },
+    },
+    testing::every_combination,
+};
+
+/// Every kernel over the class `K` from `start` of `bytes`, SWAR, the dispatched one and each of the target's own,
+/// which must all agree with the table, and the kernels onward, which must keep their contract.
+fn check<const K: u8>(bytes: &[u8], start: usize) {
+    assert_agree::<K>(bytes, start);
+    let expected = table::<K>(bytes, start);
+    assert_eq!(swar::<K>(bytes, start), expected, "SWAR on {bytes:?} from {start} over {K:#x}");
+    assert_eq!(
+        runtime::<K>(bytes, start),
+        expected,
+        "the run-time kernel on {bytes:?} from {start} over {K:#x}"
+    );
+}
+
+/// [`check`] for every class.
+fn check_every_class(bytes: &[u8], start: usize) {
+    check::<SCHEME>(bytes, start);
+    check::<REG_NAME>(bytes, start);
+    check::<USER_INFO>(bytes, start);
+    check::<PATH>(bytes, start);
+    check::<QUERY>(bytes, start);
+    check::<SEGMENT>(bytes, start);
+    check::<HEX>(bytes, start);
+    check::<DIGIT>(bytes, start);
+}
+
+#[test]
+fn kernels_agree_with_the_table() {
+    every_combination(|class, bytes| match class {
+        SCHEME => check::<SCHEME>(bytes, 0),
+        REG_NAME => check::<REG_NAME>(bytes, 0),
+        USER_INFO => check::<USER_INFO>(bytes, 0),
+        PATH => check::<PATH>(bytes, 0),
+        QUERY => check::<QUERY>(bytes, 0),
+        SEGMENT => check::<SEGMENT>(bytes, 0),
+        HEX => check::<HEX>(bytes, 0),
+        _ => check::<DIGIT>(bytes, 0),
+    });
+}
+
+/// Writes proptests of 50,000 cases each, 200,000 in all, so that they run in parallel. Each case checks every class,
+/// because generating the bytes costs more than checking them. Under Miri each runs one case.
+macro_rules! on_random_bytes {
+    ($($name:ident),* $(,)?) => {
+        proptest::proptest! {
+            #![proptest_config(crate::testing::config(if cfg!(miri) { 1 } else { 50_000 }))]
+
+            $(
+                #[test]
+                fn $name(bytes in prop::collection::vec(any::<u8>(), 0..2048), start in 0usize..2048) {
+                    check_every_class(&bytes, start.min(bytes.len()));
+                }
+            )*
+        }
+    };
+}
+
+on_random_bytes!(
+    kernels_agree_on_random_bytes_1,
+    kernels_agree_on_random_bytes_2,
+    kernels_agree_on_random_bytes_3,
+    kernels_agree_on_random_bytes_4,
+);

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/iri_type_is_owned.rs:5:7
+  |
+5 |     f(&borrowed);
+  |     - ^^^^^^^^^ expected `&Identifier<String, Unicode, Full>`, found `&Identifier<&str, Unicode, Full>`
+  |     |
+  |     arguments to this function are incorrect
+  |
+  = note: expected reference `&Identifier<String, Unicode, Full>`
+             found reference `&Identifier<&str, Unicode, Full>`
+note: function defined here
+ --> tests/ui/iri_type_is_owned.rs:1:4
+  |
+1 | fn f(_: &iri_rs::Iri) {}
+  |    ^ ---------------

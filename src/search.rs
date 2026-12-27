@@ -1,0 +1,267 @@
+//! Byte searches over the short texts of identifiers: eight bytes per step on a `u64`, with `memchr` from 64 bytes up
+//! where `alloc` brings it in.
+//!
+//! The components an operation searches are mostly shorter than 64 bytes. There the call and setup of `memchr`, and the
+//! alignment steps of the `memchr` behind `str::find`, cost more than the scan itself. A word test finds every match in
+//! eight bytes at once, and the last word overlaps the one before it, so no byte loop runs from 8 bytes up.
+
+use crate::word::{HIGH, ONES, word};
+
+/// The length from which a search calls `memchr`, whose vector loop wins on longer texts.
+#[cfg(feature = "alloc")]
+const LONG: usize = 64;
+
+/// `0x7F` in every byte.
+const LOW7: u64 = !HIGH;
+
+/// Bit 7 set in each byte of `word` that is `needle`, and no other bit. The test is exact, with no carry between bytes,
+/// so the lowest and the highest set bit both name a match.
+#[inline]
+const fn equal(word: u64, needle: u8) -> u64 {
+    let x = word ^ (needle as u64).wrapping_mul(ONES);
+    !(((x & LOW7) + LOW7) | x | LOW7)
+}
+
+/// The little-endian word of the bytes of `bytes`, fewer than 8, with zeros above them.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+fn short_word(bytes: &[u8]) -> u64 {
+    bytes.iter().enumerate().fold(0, |word, (at, &byte)| word | u64::from(byte) << (8 * at))
+}
+
+/// Whether `a` and `b`, two texts or their bytes, are equal. Up to 32 bytes they are compared as overlapping words, or
+/// two overlapping halves of one, without the call of `memcmp` that `==` on slices makes.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn same(a: impl AsRef<[u8]>, b: impl AsRef<[u8]>) -> bool {
+    let (a, b) = (a.as_ref(), b.as_ref());
+    let len = a.len();
+    if len != b.len() {
+        return false;
+    }
+    if len > 32 {
+        return a == b;
+    }
+    if len > 16 {
+        // The words at 0 and 8 cover the first 16 bytes, and the two that end at the end cover the last 16.
+        return word(a, 0) == word(b, 0) && word(a, len - 8) == word(b, len - 8) && word(a, 8) == word(b, 8) && word(a, len - 16) == word(b, len - 16);
+    }
+    if len >= 8 {
+        return word(a, 0) == word(b, 0) && word(a, len - 8) == word(b, len - 8);
+    }
+    let half = |bytes: &[u8], at: usize| bytes.get(at..at + 4).and_then(|chunk| chunk.try_into().ok()).map_or(0, u32::from_le_bytes);
+    if len >= 4 {
+        return half(a, 0) == half(b, 0) && half(a, len - 4) == half(b, len - 4);
+    }
+    short_word(a) == short_word(b)
+}
+
+/// The length of the longest common prefix of `a` and `b`, eight bytes per step. The lowest differing byte of two words
+/// is the lowest set byte of their exclusive or, and the last word overlaps bytes already known to be equal.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let len = a.len().min(b.len());
+    if len < 8 {
+        return a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    }
+    let mut at = 0;
+    while at + 8 <= len {
+        let differ = word(a, at) ^ word(b, at);
+        if differ != 0 {
+            return at + (differ.trailing_zeros() / 8) as usize;
+        }
+        at += 8;
+    }
+    if at == len {
+        return len;
+    }
+    let differ = word(a, len - 8) ^ word(b, len - 8);
+    if differ == 0 { len } else { len - 8 + (differ.trailing_zeros() / 8) as usize }
+}
+
+/// How many bytes of `bytes` are `needle`, eight per step. A multiply adds up the one bit per matching byte.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn count(bytes: &[u8], needle: u8) -> usize {
+    let len = bytes.len();
+    if len < 8 {
+        return bytes.iter().fold(0, |total, &byte| total + usize::from(byte == needle));
+    }
+    let in_word = |mask: u64| ((mask >> 7).wrapping_mul(ONES) >> 56) as usize;
+    let mut total = 0;
+    let mut at = 0;
+    while at + 8 <= len {
+        total += in_word(equal(word(bytes, at), needle));
+        at += 8;
+    }
+    if at < len {
+        // The last word overlaps bytes already counted: the shift drops them.
+        total += in_word(equal(word(bytes, len - 8), needle) >> (8 * (8 - (len - at))));
+    }
+    total
+}
+
+/// Whether `bytes` holds `needle` before its first `stop`, or anywhere when it holds no `stop`.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn before(bytes: &[u8], needle: u8, stop: u8) -> bool {
+    let len = bytes.len();
+    if len < 8 {
+        return bytes.iter().take_while(|&&byte| byte != stop).any(|&byte| byte == needle);
+    }
+    // The answer of one word, where it holds either byte. The last word overlaps bytes that hold neither.
+    let decide = |word: u64| {
+        let (found, stopped) = (equal(word, needle), equal(word, stop));
+        (found | stopped != 0).then(|| found != 0 && (stopped == 0 || found.trailing_zeros() < stopped.trailing_zeros()))
+    };
+    let mut at = 0;
+    while at + 8 <= len {
+        if let Some(answer) = decide(word(bytes, at)) {
+            return answer;
+        }
+        at += 8;
+    }
+    at < len && decide(word(bytes, len - 8)).unwrap_or(false)
+}
+
+/// The offset of the first `needle` in `bytes`.
+#[inline]
+pub(crate) fn find(bytes: &[u8], needle: u8) -> Option<usize> {
+    let len = bytes.len();
+    if len < 8 {
+        return bytes.iter().position(|&byte| byte == needle);
+    }
+    // The first word comes first, so a match near the start, as the end of a short segment is, costs no call.
+    let mask = equal(word(bytes, 0), needle);
+    if mask != 0 {
+        return Some((mask.trailing_zeros() / 8) as usize);
+    }
+    #[cfg(feature = "alloc")]
+    if len >= LONG {
+        return memchr::memchr(needle, bytes.get(8..).unwrap_or_default()).map(|at| at + 8);
+    }
+    let mut at = 8;
+    while at + 8 <= len {
+        let mask = equal(word(bytes, at), needle);
+        if mask != 0 {
+            return Some(at + (mask.trailing_zeros() / 8) as usize);
+        }
+        at += 8;
+    }
+    if at == len {
+        return None;
+    }
+    // The last word overlaps bytes already searched, which hold no match.
+    let mask = equal(word(bytes, len - 8), needle);
+    (mask != 0).then(|| len - 8 + (mask.trailing_zeros() / 8) as usize)
+}
+
+/// The offset of the last `needle` in `bytes`.
+#[inline]
+pub(crate) fn rfind(bytes: &[u8], needle: u8) -> Option<usize> {
+    let len = bytes.len();
+    if len < 8 {
+        return bytes.iter().rposition(|&byte| byte == needle);
+    }
+    // The last word comes first, so a match near the end, as the start of a last segment is, costs no call.
+    let mask = equal(word(bytes, len - 8), needle);
+    if mask != 0 {
+        return Some(len - 8 + 7 - (mask.leading_zeros() / 8) as usize);
+    }
+    #[cfg(feature = "alloc")]
+    if len >= LONG {
+        return memchr::memrchr(needle, bytes.get(..len - 8).unwrap_or_default());
+    }
+    let mut end = len - 8;
+    while end >= 8 {
+        let mask = equal(word(bytes, end - 8), needle);
+        if mask != 0 {
+            return Some(end - 8 + 7 - (mask.leading_zeros() / 8) as usize);
+        }
+        end -= 8;
+    }
+    if end == 0 {
+        return None;
+    }
+    // The first word overlaps bytes already searched, which hold no match.
+    let mask = equal(word(bytes, 0), needle);
+    (mask != 0).then(|| 7 - (mask.leading_zeros() / 8) as usize)
+}
+
+/// Whether `bytes` holds `needle`.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn contains(bytes: &[u8], needle: u8) -> bool {
+    find(bytes, needle).is_some()
+}
+
+/// Whether `bytes` holds each of `needles`, in one pass that tests a word for all of them at once.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn holds<const N: usize>(bytes: &[u8], needles: [u8; N]) -> [bool; N] {
+    let mut masks = [0u64; N];
+    let mut mark = |word: u64, keep: u64| {
+        for (mask, &needle) in masks.iter_mut().zip(&needles) {
+            *mask |= equal(word, needle) & keep;
+        }
+    };
+    let len = bytes.len();
+    if len < 8 {
+        // The mask keeps the bytes of the text and drops the zeros above them.
+        if len > 0 {
+            mark(short_word(bytes), u64::MAX >> (8 * (8 - len)));
+        }
+    } else {
+        let mut at = 0;
+        while at + 8 <= len {
+            mark(word(bytes, at), u64::MAX);
+            at += 8;
+        }
+        if at < len {
+            // The last word overlaps bytes already tested, which test the same again.
+            mark(word(bytes, len - 8), u64::MAX);
+        }
+    }
+    masks.map(|mask| mask != 0)
+}
+
+/// Calls `hit` with the offset of each `needle` in `bytes`, in order, until it returns `true`. Returns whether it did.
+#[cfg(any(feature = "alloc", test))]
+#[inline]
+pub(crate) fn any_at(bytes: &[u8], needle: u8, mut hit: impl FnMut(usize) -> bool) -> bool {
+    let len = bytes.len();
+    #[cfg(feature = "alloc")]
+    if len >= LONG {
+        return memchr::memchr_iter(needle, bytes).any(hit);
+    }
+    let mut each = |base: usize, mut mask: u64| {
+        while mask != 0 {
+            if hit(base + (mask.trailing_zeros() / 8) as usize) {
+                return true;
+            }
+            mask &= mask - 1;
+        }
+        false
+    };
+    if len < 8 {
+        // The mask keeps the bytes of the text and drops the zeros above them.
+        return len > 0 && each(0, equal(short_word(bytes), needle) & (u64::MAX >> (8 * (8 - len))));
+    }
+    let mut at = 0;
+    while at + 8 <= len {
+        if each(at, equal(word(bytes, at), needle)) {
+            return true;
+        }
+        at += 8;
+    }
+    if at == len {
+        return false;
+    }
+    // The last word overlaps bytes already searched: the shift drops them.
+    let seen = 8 - (len - at);
+    each(len - 8, equal(word(bytes, len - 8), needle) >> (8 * seen) << (8 * seen))
+}
+
+#[cfg(test)]
+mod tests;

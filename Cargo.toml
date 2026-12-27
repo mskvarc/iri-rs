@@ -1,6 +1,173 @@
 [package]
-name = "iri-rs-v5"
-version = "0.1.0"
+name = "iri-rs"
+version = "5.0.0"
+authors = ["Matej Škvarč <matej@skvarc.com>"]
 edition = "2024"
+rust-version = "1.89.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/mskvarc/iri-rs"
+homepage = "https://andromeda.skvarc.com/docs/libraries/iri-rs/"
+documentation = "https://docs.rs/iri-rs"
+readme = "README.md"
+description = "RFC 3986 URIs and RFC 3987 IRIs: parse, resolve, relativise, normalise, compare and map them over any string storage, with typed components, literals checked at compile time, and a no_std SIMD parser that never allocates."
+keywords = ["iri", "uri", "rfc3986", "rfc3987", "identifier"]
+categories = ["parser-implementations", "web-programming", "internationalization", "encoding", "no-std"]
+include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE.md", "/LICENSE-MIT.md"]
+autobenches = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["std"]
+# Run-time detection of SSSE3 and AVX2 on x86_64, here and in pct, urn-rs and memchr.
+std = ["alloc", "memchr/std", "pct/std", "urn-rs/std"]
+# Owned storage, `compose` and the setters, `encode` of the components, resolution, relativisation, normalisation,
+# `equivalent()`, the mappings and serde of owned values.
+alloc = ["dep:memchr", "dep:urn-rs", "pct/alloc", "serde?/alloc", "urn-rs/alloc"]
+# `to_uri_with_idna_host()` and `to_iri_with_idna_host()`, which map an international domain name by UTS 46.
+idna = ["alloc", "dep:idna"]
+# `Serialize` and `Deserialize` for identifiers and normal forms, and those of urn-rs for a `Urn` where urn-rs is built.
+serde = ["dep:serde", "urn-rs?/serde"]
+# `TryFrom` conversions with `url::Url` of url 2.
+url2 = ["std", "dep:url"]
+# `TryFrom` conversions with `http::Uri` of http 1.
+http1 = ["std", "dep:http"]
+# `urn()` and the conversion of a `Urn` of urn-rs 2 into a URI. It is the only feature that puts urn-rs in the API.
+# `alloc` turns the dependency on too, because normalisation and resolution read URNs whatever the features are.
+urn2 = ["dep:urn-rs"]
+# `urn2`, and `to_uuid()` of urn-rs on the `Urn` that `urn()` gives, which reads the UUID of a `urn:uuid:` URN as a
+# `Uuid` of uuid 1.
+uuid1 = ["urn2", "urn-rs/uuid1"]
 
 [dependencies]
+http = { version = "1.6.0", optional = true }
+idna = { version = "1.1.0", optional = true, default-features = false, features = ["alloc", "compiled_data"] }
+memchr = { version = "2.8.4", optional = true, default-features = false }
+pct = { version = "5.1.0", default-features = false }
+serde = { version = "1.0.230", optional = true, default-features = false }
+url = { version = "2.5.9", optional = true }
+urn-rs = { version = "2.1.0", optional = true, default-features = false }
+
+# The versions with `=` are iri-rs 4.1.1, whose results the conformance tests compare with, and the parsers that they
+# and the `compare` benchmark measure against. The tests list where each disagrees, so a new version is a change to that
+# list.
+[dev-dependencies]
+criterion = { version = "0.8.2", features = ["html_reports"] }
+fluent-uri = "=0.4.1"
+iri-rs-4 = { package = "iri-rs", version = "=4.1.1", features = ["idna"] }
+iri-string = "=0.7.16"
+oxiri = "=0.3.1"
+proptest = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+trybuild = "1.0.128"
+
+[[test]]
+name = "public_api"
+required-features = ["alloc"]
+
+[[test]]
+name = "compile_fail"
+required-features = ["std"]
+
+[[test]]
+name = "conformance"
+required-features = ["idna", "urn2"]
+
+[[test]]
+name = "serde"
+required-features = ["serde", "alloc"]
+
+[[test]]
+name = "url"
+required-features = ["url2"]
+
+[[test]]
+name = "http"
+required-features = ["http1"]
+
+[[test]]
+name = "vectors"
+required-features = ["idna"]
+
+[[bench]]
+name = "parse"
+harness = false
+
+[[bench]]
+name = "accessors"
+harness = false
+
+[[bench]]
+name = "resolve"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "normalize"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "normalize_eq"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "mutate"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "validate"
+harness = false
+
+[[bench]]
+name = "compare"
+harness = false
+required-features = ["alloc"]
+
+[lints.rust]
+missing_docs = "deny"
+unreachable_pub = "deny"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_qualifications = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(iri_rs_fuzzing)", "cfg(iri_rs_scalar)", "cfg(docsrs)"] }
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+absolute_paths = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+branches_sharing_code = "warn"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+cloned_instead_of_copied = "warn"
+expect_used = "deny"
+get_unwrap = "deny"
+indexing_slicing = "deny"
+map_unwrap_or = "deny"
+missing_const_for_fn = "warn"
+missing_docs_in_private_items = "deny"
+multiple_unsafe_ops_per_block = "deny"
+needless_collect = "warn"
+panic = "deny"
+redundant_clone = "warn"
+string_slice = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+unnecessary_self_imports = "warn"
+unreachable = "deny"
+unwrap_used = "deny"
+used_underscore_binding = "warn"
+wildcard_dependencies = "deny"
+wildcard_enum_match_arm = "deny"
+wildcard_imports = "deny"
+
+[profile.bench]
+debug = true

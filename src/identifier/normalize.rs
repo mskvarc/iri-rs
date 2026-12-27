@@ -1,0 +1,437 @@
+//! Normalisation: [`Normalized`], the typed normal form, with its two rungs [`SyntaxBased`] and [`SchemeBased`], and
+//! [`normalized`](Identifier::normalized), [`normalized_for_scheme`](Identifier::normalized_for_scheme) and
+//! [`equivalent`](Identifier::equivalent).
+//!
+//! The comparison ladder of RFC 3987 section 5.3 has three rungs here. `==` is the simple string comparison of section
+//! 5.3.1. `equivalent()` and `normalized()` are the syntax-based rung of RFC 3986 section 6.2.2, and
+//! `normalized_for_scheme()` adds the scheme-based steps of section 6.2.3.
+//!
+//! On an IRI the syntax-based rung is not all of RFC 3987 section 5.3.2. It applies no Unicode normalisation, which
+//! section 5.3.2.2 leaves to whoever creates the IRI, so `é` as one character and as `e` with a combining accent stay
+//! apart. It lowercases the ASCII letters of a host and no other, because section 5.3.2.1 gives a case rule for
+//! US-ASCII alone. `to_uri_with_idna_host()`, of the feature `idna`, maps a domain name with both.
+//!
+//! `==` compares a URN as it compares any text. On the two rungs above it an identifier that RFC 8141 accepts as a URN
+//! takes its normal form after RFC 8141 section 3.1, which urn-rs gives. RFC 3986 would decode `%7E` and remove dot
+//! segments, which RFC 8141 forbids for a URN, and would keep the case of the NID, which RFC 8141 folds. So
+//! `urn:example:a~b` and `urn:example:a%7Eb` are not equivalent, and `URN:EXAMPLE:a` and `urn:example:a` are. The
+//! normal form keeps the r-, q- and f-components, so two URNs that differ in one of them are not equivalent. The
+//! URN-equivalence of RFC 8141, which ignores the three, is the `equivalent()` of urn-rs, which `urn()` of the feature
+//! `urn2` gives access to.
+//!
+//! The scheme-based rung also applies the rules that a URN namespace adds, as RFC 8141 section 3.1 lets it. urn-rs
+//! knows those of one namespace, `uuid`, whose UUIDs compare without regard to case, so this rung writes them in
+//! lowercase.
+
+mod equivalence;
+mod host;
+mod percent;
+mod pieces;
+mod urn;
+
+use alloc::{borrow::Cow, string::String};
+use core::{
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    marker::PhantomData,
+    ops::Deref,
+};
+
+use crate::{
+    charset::Charset,
+    form::Form,
+    identifier::{
+        Identifier,
+        normalize::{
+            pieces::{Pieces, is_plainly_normal},
+            sealed::Steps,
+        },
+    },
+    layout::Parsed,
+};
+
+/// Keeps [`Rung`] closed to this crate: the trait that seals it, and [`Steps`], which that trait names.
+mod sealed {
+    /// The steps of a normal form: those of one rung of the comparison ladder. It is the value of a rung, where
+    /// [`Rung`](crate::normalize::Rung) is its type.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Steps {
+        /// The syntax-based normal form of RFC 3986 section 6.2.2.
+        Syntax,
+        /// The syntax-based normal form with the scheme-based steps of RFC 3986 section 6.2.3.
+        Scheme,
+    }
+
+    /// The steps of a rung, which no other crate can name.
+    pub trait Sealed {
+        /// The steps of the rung.
+        const STEPS: Steps;
+    }
+}
+
+/// A rung of the comparison ladder, a marker type: [`SyntaxBased`] or [`SchemeBased`].
+pub trait Rung: sealed::Sealed + 'static {}
+
+/// The syntax-based normal form of RFC 3986 section 6.2.2: the ASCII letters of the scheme and the host in lowercase,
+/// escapes of `unreserved` characters decoded, other escapes in uppercase hex, dot segments removed, and an IPv6
+/// address in its RFC 5952 form. The case of the user info, path, query and fragment is kept.
+///
+/// Characters beyond ASCII stay as written: it applies neither the Unicode normalisation (NFC) of RFC 3987 section
+/// 5.3.2.2 nor a case mapping to them.
+///
+/// For a URN that RFC 8141 accepts, it is the RFC 8141 section 3.1 normal form instead: `urn` and the NID in lowercase
+/// and the hex digits of every escape in uppercase, with nothing decoded and no dot segment removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SyntaxBased {}
+
+/// The syntax-based normal form with the scheme-based steps of RFC 3986 section 6.2.3: an empty port is dropped, a port
+/// loses its leading zeros, the default port of `http`, `https`, `ws`, `wss` and `ftp` is dropped, and an empty path
+/// under an authority becomes `/` in an identifier with a scheme.
+///
+/// For a URN that RFC 8141 accepts, it is the RFC 8141 section 3.1 normal form, as on the [`SyntaxBased`] rung, with
+/// the rules of the URN's namespace that urn-rs knows: the UUID of a `urn:uuid:` URN is in lowercase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SchemeBased {}
+
+impl sealed::Sealed for SyntaxBased {
+    const STEPS: Steps = Steps::Syntax;
+}
+
+impl sealed::Sealed for SchemeBased {
+    const STEPS: Steps = Steps::Scheme;
+}
+
+impl Rung for SyntaxBased {}
+
+impl Rung for SchemeBased {}
+
+/// A value in the normal form of the rung `N`: [`SyntaxBased`], the default, or [`SchemeBased`].
+///
+/// Only `normalized()`, `normalized_for_scheme()`, their `into_` forms and deserialisation make one, so `==` and `Hash`
+/// on it are equivalence on its rung, and a map keyed by `Normalized` values keys identifiers by equivalence. It has no
+/// `Borrow<str>`, so such a map cannot be searched with a string that was never normalised.
+///
+/// ```
+/// use iri_rs::{
+///     Iri,
+///     normalize::{Normalized, SyntaxBased},
+/// };
+/// use std::collections::HashSet;
+///
+/// let keys: HashSet<Normalized<Iri, SyntaxBased>> =
+///     ["HTTP://A/%7e", "http://a/~", "http://a/./~"]
+///         .into_iter()
+///         .map(|text| Iri::parse(text).unwrap().normalized().into_owned())
+///         .collect();
+/// assert_eq!(keys.len(), 1);
+/// ```
+pub struct Normalized<T, N = SyntaxBased> {
+    /// The value in normal form.
+    value: T,
+    /// The rung, which holds no value.
+    marker: PhantomData<fn() -> N>,
+}
+
+impl<T, N: Rung> Normalized<T, N> {
+    /// `value`, which is in the normal form of `N`.
+    #[inline]
+    pub(crate) const fn new(value: T) -> Normalized<T, N> {
+        Normalized { value, marker: PhantomData }
+    }
+}
+
+impl<T, N> Normalized<T, N> {
+    /// The value in normal form.
+    #[inline]
+    #[must_use]
+    pub const fn as_inner(&self) -> &T {
+        &self.value
+    }
+
+    /// The value in normal form, given back.
+    #[inline]
+    #[must_use]
+    pub fn into_inner(self) -> T {
+        self.value
+    }
+}
+
+impl<S: Deref<Target = str> + Into<String>, C: Charset, F: Form, N: Rung> Normalized<Identifier<S, C, F>, N> {
+    /// The normal form over its own `String`, for a key that outlives the text it was made from. Owned text moves
+    /// without a copy.
+    #[must_use]
+    pub fn into_owned(self) -> Normalized<Identifier<String, C, F>, N> {
+        Normalized::new(self.value.into_owned())
+    }
+}
+
+impl<S: Deref<Target = str>, C: Charset, F: Form, N: Rung> Normalized<Identifier<S, C, F>, N> {
+    /// The normal form over borrowed text, which is `Copy` and still typed as the normal form it is.
+    ///
+    /// ```
+    /// use iri_rs::{Iri, normalize::Normalized};
+    ///
+    /// fn same_key(a: Normalized<Iri<&str>>, b: Normalized<Iri<&str>>) -> bool {
+    ///     a == b
+    /// }
+    /// let a = Iri::parse("HTTP://A/%7e")
+    ///     .unwrap()
+    ///     .normalized()
+    ///     .into_owned();
+    /// let b = Iri::parse("http://a/~").unwrap();
+    /// assert!(same_key(a.as_borrowed(), b.normalized().as_borrowed()));
+    /// ```
+    #[inline]
+    #[must_use]
+    pub fn as_borrowed(&self) -> Normalized<Identifier<&str, C, F>, N> {
+        Normalized::new(self.value.as_borrowed())
+    }
+
+    /// The normal form over storage of type `T`, made from the storage with `From`, such as a key that many owners
+    /// share. The layout is kept and the text is not normalised again, so `T::from` must keep the text, as the standard
+    /// string types do.
+    ///
+    /// ```
+    /// use iri_rs::{Iri, normalize::Normalized};
+    /// use std::sync::Arc;
+    ///
+    /// let normal = Iri::parse("HTTP://A/%7e")
+    ///     .unwrap()
+    ///     .normalized()
+    ///     .into_owned();
+    /// let shared: Normalized<Iri<Arc<str>>> = normal.into_storage();
+    /// assert_eq!(shared.clone().as_str(), "http://a/~");
+    /// ```
+    #[inline]
+    #[must_use]
+    pub fn into_storage<T: From<S> + Deref<Target = str>>(self) -> Normalized<Identifier<T, C, F>, N> {
+        Normalized::new(self.value.into_storage())
+    }
+}
+
+impl<T, N> Deref for Normalized<T, N> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+// By hand, here and below, because a derive would ask the same traits of the rung, which holds no value: every trait is
+// the value's.
+impl<T: Clone, N> Clone for Normalized<T, N> {
+    #[inline]
+    fn clone(&self) -> Normalized<T, N> {
+        Normalized {
+            value: self.value.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<T: Copy, N> Copy for Normalized<T, N> {}
+
+impl<T: PartialEq<U>, U, N> PartialEq<Normalized<U, N>> for Normalized<T, N> {
+    #[inline]
+    fn eq(&self, other: &Normalized<U, N>) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<T: Eq, N> Eq for Normalized<T, N> {}
+
+impl<T: PartialOrd<U>, U, N> PartialOrd<Normalized<U, N>> for Normalized<T, N> {
+    #[inline]
+    fn partial_cmp(&self, other: &Normalized<U, N>) -> Option<Ordering> {
+        self.value.partial_cmp(&other.value)
+    }
+}
+
+impl<T: Ord, N> Ord for Normalized<T, N> {
+    #[inline]
+    fn cmp(&self, other: &Normalized<T, N>) -> Ordering {
+        self.value.cmp(&other.value)
+    }
+}
+
+impl<T: Hash, N> Hash for Normalized<T, N> {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.value.hash(state);
+    }
+}
+
+impl<T: fmt::Display, N> fmt::Display for Normalized<T, N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(f)
+    }
+}
+
+impl<T: fmt::Debug, N> fmt::Debug for Normalized<T, N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(f)
+    }
+}
+
+/// The normal form of `parsed` on the rung of `steps`, borrowing its text when it is already normal.
+///
+/// A URN takes the form of the rung that urn-rs gives. The steps of RFC 3986 can make a URN of a `urn` text that RFC
+/// 8141 refused, as `urn:A%2Db:c` becomes `urn:A-b:c`, so their result takes that form too. Otherwise the normal form
+/// of a normal form could be another text.
+fn normal<C: Charset, F: Form>(parsed: Parsed<'_>, steps: Steps) -> Identifier<Cow<'_, str>, C, F> {
+    let Parsed { text, layout } = parsed;
+    if let Some(form) = urn::form(parsed, steps) {
+        return Identifier::from_raw(form, layout);
+    }
+    if is_plainly_normal(parsed, steps) {
+        return Identifier::from_raw(Cow::Borrowed(text), layout);
+    }
+    let pieces = Pieces::of(parsed, steps);
+    if pieces.is_unchanged() {
+        return Identifier::from_raw(Cow::Borrowed(text), layout);
+    }
+    let mut out = String::with_capacity(text.len());
+    let layout = pieces.write(&mut out);
+    if out == text {
+        // A path that keeps dot segments, such as `../a` and `./a:b`, is told normal only once it is written.
+        return Identifier::from_raw(Cow::Borrowed(text), layout);
+    }
+    let urn = match urn::form(Parsed { text: &out, layout }, steps) {
+        Some(Cow::Owned(form)) => Some(form),
+        Some(Cow::Borrowed(_)) | None => None,
+    };
+    Identifier::written(Cow::Owned(urn.unwrap_or(out)), layout)
+}
+
+impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
+    /// The syntax-based normal form of RFC 3986 section 6.2.2: the ASCII letters of the scheme and the host in
+    /// lowercase, escapes of `unreserved` characters decoded, other escapes in uppercase hex, dot segments removed, and
+    /// an IPv6 address in its RFC 5952 form. The case of the user info, path, query and fragment is kept, and so are
+    /// the port and the order of query parameters. It borrows the text when the text is already in normal form.
+    ///
+    /// Under a scheme or an authority the dot segments go as resolution removes them, so `foo:a/../../b` is `foo:/b`,
+    /// what it resolves to. Here `%2E` is a dot, because its escape is decoded first. Resolution reads the text as
+    /// written, where `%2E` is none, so `http://a/b/%2E%2E/..` resolves to `http://a/b/` and its normal form is
+    /// `http://a/`. A relative-path reference keeps the `..` segments that climb its future base and an empty segment
+    /// that comes first, as in `.//a`, and one whose path empties becomes `./`.
+    ///
+    /// On an IRI characters beyond ASCII stay as written, with no Unicode normalisation and no case mapping, which RFC
+    /// 3987 sections 5.3.2.1 and 5.3.2.2 describe. An escape of one stays escaped: section 5.3.2.3 aligns the two only
+    /// for local comparison, through the normal forms of [`to_uri`](Identifier::to_uri).
+    ///
+    /// For an identifier that RFC 8141 accepts as a URN, through its mapping for an IRI, it is the RFC 8141 section 3.1
+    /// normal form, which urn-rs gives: `urn` and the NID in lowercase and the hex digits of every escape in uppercase.
+    /// Nothing is decoded and no dot segment is removed, the r-, q- and f-components stay, and characters beyond ASCII
+    /// stay as written.
+    ///
+    /// ```
+    /// use iri_rs::Iri;
+    ///
+    /// let iri = Iri::parse("HTTP://Example.COM/a/./b/../%7e%2f").unwrap();
+    /// assert_eq!(iri.normalized().as_str(), "http://example.com/a/~%2F");
+    /// let loopback = Iri::parse("http://[0:0:0:0:0:0:0:1]/").unwrap();
+    /// assert_eq!(loopback.normalized().as_str(), "http://[::1]/");
+    /// let urn = Iri::parse("URN:EXAMPLE:a/./b%7e").unwrap();
+    /// assert_eq!(urn.normalized().as_str(), "urn:example:a/./b%7E");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
+    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    #[must_use]
+    pub fn normalized(&self) -> Normalized<Identifier<Cow<'_, str>, C, F>, SyntaxBased> {
+        Normalized::new(normal::<C, F>(self.parsed(), Steps::Syntax))
+    }
+
+    /// The scheme-based normal form of RFC 3986 section 6.2.3: [`normalized`](Identifier::normalized) with an empty
+    /// port dropped, a port without its leading zeros, the default port of `http` (80), `https` (443), `ws` (80), `wss`
+    /// (443) and `ftp` (21) dropped, and an empty path under an authority written `/` in an identifier with a scheme. A
+    /// reference without a scheme keeps its empty path, since its scheme comes from its base.
+    ///
+    /// For an identifier that RFC 8141 accepts as a URN, it is the RFC 8141 section 3.1 normal form, as
+    /// [`normalized`](Identifier::normalized) gives it, with the rules of the URN's namespace that urn-rs knows. RFC
+    /// 8141 lets a namespace add such rules, and the one known is `uuid`: a UUID compares without regard to case, so
+    /// the UUID of a `urn:uuid:` URN is in lowercase.
+    ///
+    /// It borrows the text when the text is already in normal form.
+    ///
+    /// ```
+    /// use iri_rs::Iri;
+    ///
+    /// let iri = Iri::parse("HTTP://a:080").unwrap();
+    /// assert_eq!(iri.normalized_for_scheme().as_str(), "http://a/");
+    /// let urn = Iri::parse("URN:EXAMPLE:a%7e").unwrap();
+    /// assert_eq!(urn.normalized_for_scheme().as_str(), "urn:example:a%7E");
+    /// let uuid = Iri::parse("urn:uuid:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6").unwrap();
+    /// assert_eq!(
+    ///     uuid.normalized_for_scheme().as_str(),
+    ///     "urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+    /// );
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
+    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    #[must_use]
+    pub fn normalized_for_scheme(&self) -> Normalized<Identifier<Cow<'_, str>, C, F>, SchemeBased> {
+        Normalized::new(normal::<C, F>(self.parsed(), Steps::Scheme))
+    }
+}
+
+impl<C: Charset, F: Form> Identifier<String, C, F> {
+    /// [`normalized`](Identifier::normalized) over the identifier's own buffer, which is kept when nothing changes.
+    ///
+    /// # Panics
+    ///
+    /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
+    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    #[must_use]
+    pub fn into_normalized(self) -> Normalized<Identifier<String, C, F>, SyntaxBased> {
+        Normalized::new(self.into_normal(Steps::Syntax))
+    }
+
+    /// [`normalized_for_scheme`](Identifier::normalized_for_scheme) over the identifier's own buffer, which is kept
+    /// when nothing changes.
+    ///
+    /// # Panics
+    ///
+    /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
+    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    #[must_use]
+    pub fn into_normalized_for_scheme(self) -> Normalized<Identifier<String, C, F>, SchemeBased> {
+        Normalized::new(self.into_normal(Steps::Scheme))
+    }
+
+    /// The normal form of `steps`, in the identifier's own buffer when nothing changes.
+    fn into_normal(self, steps: Steps) -> Identifier<String, C, F> {
+        let changed = match normal::<C, F>(self.parsed(), steps).into_raw() {
+            (Cow::Borrowed(_), _) => None,
+            (Cow::Owned(text), layout) => Some((text, layout)),
+        };
+        match changed {
+            Some((text, layout)) => Identifier::from_raw(text, layout),
+            None => self,
+        }
+    }
+}
+
+/// Normalises an owned identifier into the rung `N`, as deserialisation does.
+#[cfg(feature = "serde")]
+pub(crate) fn into_rung<C: Charset, F: Form, N: Rung>(identifier: Identifier<String, C, F>) -> Normalized<Identifier<String, C, F>, N> {
+    Normalized::new(identifier.into_normal(<N as sealed::Sealed>::STEPS))
+}
+
+/// Normalises a borrowed identifier into the rung `N`, as deserialisation does, borrowing its text when the text is
+/// already in normal form.
+#[cfg(feature = "serde")]
+pub(crate) fn to_rung<C: Charset, F: Form, N: Rung>(identifier: Identifier<&str, C, F>) -> Normalized<Identifier<Cow<'_, str>, C, F>, N> {
+    let (text, layout) = identifier.into_raw();
+    Normalized::new(normal(Parsed { text, layout }, <N as sealed::Sealed>::STEPS))
+}
+
+#[cfg(test)]
+mod tests;

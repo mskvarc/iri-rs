@@ -1,0 +1,60 @@
+name: fuzz
+
+# A short run of every target on each push to main, so a target that stops building or a regression is caught soon
+# after it lands. It isn't a pull request check or a release gate: a fuzzer can find an old bug at any time, and that
+# shouldn't block unrelated work. libFuzzer prints a crashing input to the job log, which is public, so a long campaign
+# runs where its log stays private. Each target starts from the inputs that OSS-Fuzz has found for another URL parser.
+# New inputs go to a scratch directory, and nothing is uploaded.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Must match the channel of fuzz/rust-toolchain.toml.
+  NIGHTLY: nightly-2026-09-25
+  # Compiles the `fuzzing` module that `kernels_any` calls. cargo-fuzz adds its own flags to these.
+  RUSTFLAGS: --cfg iri_rs_fuzzing
+  # The installed cargo-fuzz is a static musl binary and defaults to building for the platform it was built for. The
+  # address sanitizer cannot run against a statically linked libc, so the runner's own target is named.
+  FUZZ_TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  fuzz:
+    name: cargo fuzz run ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - parse_any
+          - resolve_any
+          - normalize_any
+          - compose_any
+          - kernels_any
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install nightly
+        run: rustup toolchain install "$NIGHTLY" --profile minimal
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
+        with:
+          tool: cargo-fuzz
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+      - run: cargo "+$NIGHTLY" fuzz build --target "${FUZZ_TARGET}" ${{ matrix.target }}
+      - run: fuzz/fetch-seeds.sh "${RUNNER_TEMP}/seeds"
+      # libFuzzer refuses a corpus directory that does not exist. It writes new inputs to the first one it is given.
+      - run: mkdir -p "${RUNNER_TEMP}/corpus"
+      - run: >-
+          cargo "+$NIGHTLY" fuzz run --target "${FUZZ_TARGET}" ${{ matrix.target }}
+          "${RUNNER_TEMP}/corpus" "${RUNNER_TEMP}/seeds"
+          -- -dict=fuzz/iri.dict -max_total_time=60 -artifact_prefix="${RUNNER_TEMP}/"

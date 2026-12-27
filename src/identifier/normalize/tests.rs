@@ -1,0 +1,604 @@
+use core::{net::Ipv6Addr, ptr};
+use std::{
+    borrow::Cow,
+    boxed::Box,
+    collections::{BTreeSet, HashSet},
+    string::String,
+    sync::Arc,
+    vec::Vec,
+};
+
+use proptest::{array, collection, prelude, prelude::Just, sample::select};
+
+use crate::{
+    charset::{Ascii, Unicode},
+    form::{Full, Reference},
+    identifier::{
+        Identifier,
+        normalize::{Normalized, SchemeBased, SyntaxBased},
+    },
+    testing::{self, corpus::CORPUS, generator},
+};
+
+/// An IRI reference of `text`.
+fn reference(text: &str) -> Identifier<&str, Unicode, Reference> {
+    Identifier::parse(text).unwrap()
+}
+
+#[test]
+fn equivalent_pairs() {
+    for (a, b) in [
+        ("http://a/b", "http://a/b"),
+        ("HTTP://a/b", "http://a/b"),
+        ("http://A.com/b", "http://a.com/b"),
+        ("http://a/%7Eb", "http://a/~b"),
+        ("http://a/%2f", "http://a/%2F"),
+        ("http://a/b/../c", "http://a/c"),
+        ("../..", "../../"),
+        ("./a", "a"),
+        ("a/../b", "b"),
+        ("../a/..", "../"),
+        ("x/./y", "x/y"),
+        ("http://host/b/..//a", "http://host//a"),
+        ("urn:a:b", "urn:./a:b"),
+        ("http://UsEr%7e@a/", "http://UsEr~@a/"),
+        ("http://a/b/%2E%2E/c", "http://a/c"),
+        ("foo:.", "foo:"),
+        // Authorities of different lengths that an escape or an IPv6 literal makes equivalent.
+        ("http://%61/", "http://a/"),
+        ("http://%61:8@h/", "http://a:8@H/"),
+        ("http://[::1]:5/", "http://[0:0::1]:5/"),
+        ("http://[2001:DB8::1]/", "http://[2001:db8:0:0:0:0:0:1]/"),
+        ("http://u@h:7/", "http://u@H:7/"),
+    ] {
+        assert!(reference(a).equivalent(&reference(b)), "{a:?} and {b:?}");
+        assert!(reference(b).equivalent(&reference(a)), "{b:?} and {a:?}");
+    }
+    for (a, b) in [
+        ("http://a", "https://a"),
+        ("../a", "a"),
+        ("..", ""),
+        ("a/../..", ""),
+        ("../..", ".."),
+        ("../a", "./a"),
+        ("http://host//a", "http://host/a"),
+        ("http://user@a/", "http://USER@a/"),
+        (".?q", "?q"),
+        ("foo:a/../../b", "foo:../b"),
+        ("http://a:80/", "http://a/"),
+        ("/foo/bar", "/foo/bar/"),
+        ("http://a/A", "http://a/a"),
+        // Ports, and hosts and user infos that end in digits or hold a `:`.
+        ("http://a:/", "http://a/"),
+        ("http://a:8/", "http://a:08/"),
+        ("http://1.2.3.4/", "http://1.2.3.4:4/"),
+        ("http://u:1@h/", "http://u:1@h:/"),
+        ("http://u:1@h/", "http://u:2@h/"),
+        ("http://[::1]/", "http://[::1]:1/"),
+        ("http://h1/", "http://h:1/"),
+    ] {
+        assert!(!reference(a).equivalent(&reference(b)), "{a:?} and {b:?}");
+        assert!(!reference(b).equivalent(&reference(a)), "{b:?} and {a:?}");
+    }
+}
+
+#[test]
+fn syntax_based_equivalents_are_equivalent_but_not_equal() {
+    for (a, b) in [
+        ("HTTP://A/b", "http://a/b"),
+        ("http://a/%7e", "http://a/~"),
+        ("http://a/%2f", "http://a/%2F"),
+        ("foo:a/../../b", "foo:/b"),
+        ("a/../../b", "../b"),
+    ] {
+        for (x, y) in [(a, b), (b, a)] {
+            assert!(reference(x).equivalent(&reference(y)) && reference(x) != reference(y), "{x:?} and {y:?}");
+        }
+    }
+}
+
+#[test]
+fn equivalent_crosses_forms_and_charsets() {
+    let iri = Identifier::<&str, Unicode, Full>::parse("HTTP://A/b").unwrap();
+    assert!(iri.equivalent(&reference("http://a/b")));
+    let uri = Identifier::<&str, Ascii, Full>::parse("http://a/%7e").unwrap();
+    assert!(uri.equivalent(&Identifier::<&str, Unicode, Full>::parse("http://a/~").unwrap()));
+}
+
+/// Checks `normalized()` of each input against its expected text.
+fn normalizes(cases: &[(&str, &str)]) {
+    for (text, expected) in cases {
+        let source = reference(text);
+        let normalized = source.normalized();
+        assert_eq!(normalized.as_str(), *expected, "{text:?}");
+        let reparsed = reference(expected);
+        assert_eq!(testing::components(normalized.as_inner()), testing::components(&reparsed), "{text:?}");
+    }
+}
+
+#[test]
+fn normalized_takes_every_syntax_based_step() {
+    normalizes(&[
+        ("HTTP://Example.COM/", "http://example.com/"),
+        ("http://a/%7e%2f", "http://a/~%2F"),
+        ("http://a/b/./c/../d", "http://a/b/d"),
+        ("http://a/?q=%7e%3d#%7Ef", "http://a/?q=~%3D#~f"),
+        ("http://exa%6Dple.org/", "http://example.org/"),
+        ("http://ex%41mple.org/", "http://example.org/"),
+        ("http://A%c3%a9/", "http://a%C3%A9/"),
+        ("http://a/%ff%c3", "http://a/%FF%C3"),
+        ("http://[::A]:8080/", "http://[::a]:8080/"),
+        ("tag:Example.COM,2026:Foo", "tag:Example.COM,2026:Foo"),
+        ("http://a/b/%2E%2E/c", "http://a/c"),
+        ("http://a/b/%2e/c", "http://a/b/c"),
+        ("http://UsEr%7e%2f@a/", "http://UsEr~%2F@a/"),
+    ]);
+    for text in [
+        "http://UsEr:PaSs@a/",
+        "http://a/Path/To",
+        "http://a/p?B=2&a=1",
+        "http://a/p#Frag",
+        "http://a/p/",
+        "http://a/p",
+        "http://a",
+        "http://a:80/",
+        "http://a:/",
+        "../a",
+        "",
+    ] {
+        normalizes(&[(text, text)]);
+    }
+}
+
+#[test]
+fn normalized_removes_dot_segments_by_context() {
+    normalizes(&[
+        (".", "./"),
+        ("./", "./"),
+        ("a/..", "./"),
+        ("%2E", "./"),
+        ("a/b/../..", "./"),
+        ("./.", "./"),
+        (".?q", "./?q"),
+    ]);
+    normalizes(&[
+        ("foo:a/../../b", "foo:/b"),
+        ("foo:../b", "foo:b"),
+        ("foo:a/..", "foo:/"),
+        ("foo:.", "foo:"),
+        ("foo:a/../..", "foo:/"),
+        ("foo:a/..//b", "foo:/.//b"),
+        ("http://a/../g", "http://a/g"),
+        ("http://a/b/../../../g", "http://a/g"),
+        ("//h/../g", "//h/g"),
+        ("a/../../b", "../b"),
+    ]);
+    normalizes(&[("http:/.//a", "http:/.//a"), ("./a:b", "./a:b"), ("x/../a:b", "./a:b")]);
+}
+
+/// A relative reference whose path starts with an empty segment resolves to another identifier than the one without it,
+/// so the segment stays, after the `./` that keeps the path relative.
+#[test]
+fn normalized_keeps_an_empty_first_segment() {
+    normalizes(&[
+        (".//a", ".//a"),
+        (".//", ".//"),
+        ("a/..//b", ".//b"),
+        ("%2E//a", ".//a"),
+        ("x/%2e%2E//a:b?q", ".//a:b?q"),
+        ("..//a", "..//a"),
+        (".//../b", "b"),
+        ("/.//a", "/.//a"),
+    ]);
+    for (a, b, equal) in [
+        (".//a", "a", false),
+        (".//a", "/a", false),
+        (".//a", "/.//a", false),
+        (".//", "./", false),
+        (".//a", "b/..//a", true),
+        (".//a", ".//%61", true),
+        (".//../b", "b", true),
+    ] {
+        let (left, right) = (reference(a), reference(b));
+        assert_eq!(left.equivalent(&right), equal, "{a:?} and {b:?}");
+        assert_eq!(right.equivalent(&left), equal, "{b:?} and {a:?}");
+        assert_eq!(left.normalized() == right.normalized(), equal, "{a:?} and {b:?}: normal forms");
+    }
+    let base = Identifier::<&str, Unicode, Full>::parse("http://b/x/y").unwrap();
+    let normal = reference(".//a").normalized().into_owned();
+    assert_eq!(normal.resolve_against(&base), "http://b/x//a");
+}
+
+/// What RFC 3987 section 5.3.2 describes beyond ASCII and this normal form leaves out.
+#[test]
+fn normalized_changes_no_character_beyond_ascii() {
+    for text in ["http://\u{c9}.org/", "http://a/e\u{301}", "http://a/\u{e9}", "http://a/%C3%A9"] {
+        normalizes(&[(text, text)]);
+    }
+    normalizes(&[("http://\u{c9}X.org/", "http://\u{c9}x.org/")]);
+    assert!(!reference("http://a/e\u{301}").equivalent(&reference("http://a/\u{e9}")));
+    assert!(!reference("http://\u{c9}.org/").equivalent(&reference("http://\u{e9}.org/")));
+}
+
+/// An escaped dot is a dot segment of the normal form and none of resolution.
+#[test]
+fn an_escaped_dot_is_no_dot_segment_of_resolution() {
+    let iri = Identifier::<&str, Unicode, Full>::parse("http://a/b/%2E%2E/..").unwrap();
+    let resolved = iri.resolve_against(&iri);
+    assert_eq!(resolved, "http://a/b/");
+    assert_eq!(iri.normalized().as_str(), "http://a/");
+    assert!(!iri.equivalent(&resolved));
+}
+
+/// The normal form can be longer than the text: this is the example of 22 bytes that grows to 29.
+#[test]
+fn a_normal_form_can_grow() {
+    let text = "s://[::ffff:ffff:ffff]";
+    let source = reference(text);
+    let normal = source.normalized_for_scheme();
+    assert_eq!(normal.as_str(), "s://[::ffff:255.255.255.255]/");
+    assert_eq!((text.len(), normal.as_str().len()), (22, 29));
+}
+
+#[test]
+fn normalized_writes_ipv6_in_its_rfc_5952_form() {
+    normalizes(&[
+        ("http://[0:0:0:0:0:0:0:1]/", "http://[::1]/"),
+        ("http://[2001:DB8:0:0:0:0:2:1]/", "http://[2001:db8::2:1]/"),
+        ("http://[::FFFF:192.0.2.1]/", "http://[::ffff:192.0.2.1]/"),
+        ("http://[::A]:8080/", "http://[::a]:8080/"),
+        ("http://[V7.X:Y]/", "http://[v7.x:y]/"),
+    ]);
+}
+
+#[test]
+fn normalized_works_on_every_alias() {
+    assert_eq!(
+        Identifier::<&str, Unicode, Full>::parse("HTTP://A/./b").unwrap().normalized().as_str(),
+        "http://a/b"
+    );
+    assert_eq!(
+        Identifier::<&str, Ascii, Full>::parse("HTTP://A/%7e").unwrap().normalized().as_str(),
+        "http://a/~"
+    );
+    assert_eq!(Identifier::<&str, Ascii, Reference>::parse("./%7E").unwrap().normalized().as_str(), "~");
+    assert_eq!(reference("A/../\u{e9}").normalized().as_str(), "\u{e9}");
+}
+
+#[test]
+fn normalized_for_scheme_takes_the_scheme_based_steps() {
+    for (text, expected) in [
+        ("HTTP://a:80", "http://a/"),
+        ("http://a:80/p?q", "http://a/p?q"),
+        ("https://a:443/p", "https://a/p"),
+        ("http://a", "http://a/"),
+        ("https://a?q", "https://a/?q"),
+        ("http://a:443/", "http://a:443/"),
+        ("https://a:80/", "https://a:80/"),
+        ("http://a:8080", "http://a:8080/"),
+        ("http://a/p/", "http://a/p/"),
+        ("ftp://a:21", "ftp://a/"),
+        ("ftp://a", "ftp://a/"),
+        ("ws://a:80/x", "ws://a/x"),
+        ("wss://a:443", "wss://a/"),
+        ("http://a:080/", "http://a/"),
+        ("http://a:0081/", "http://a:81/"),
+        ("foo://h", "foo://h/"),
+        ("http://a:0/", "http://a:0/"),
+        ("http:p", "http:p"),
+        ("//a:80", "//a:80"),
+        ("http://a:/", "http://a/"),
+        ("http://a:", "http://a/"),
+        ("ftp://a:/x", "ftp://a/x"),
+        ("http://u:p@a:/", "http://u:p@a/"),
+        ("http://[::1]:/", "http://[::1]/"),
+        ("//a:/", "//a/"),
+    ] {
+        let source = reference(text);
+        let normalized = source.normalized_for_scheme();
+        assert_eq!(normalized.as_str(), expected, "{text:?}");
+        assert_eq!(
+            testing::components(normalized.as_inner()),
+            testing::components(&reference(expected)),
+            "{text:?}"
+        );
+    }
+}
+
+/// The CORPUS, every seventh entry of it under Miri.
+fn corpus() -> impl Iterator<Item = &'static &'static str> {
+    CORPUS.iter().step_by(if cfg!(miri) { 7 } else { 1 })
+}
+
+#[test]
+fn equivalent_agrees_with_normalized() {
+    for a in corpus() {
+        let a = reference(a);
+        assert!(a.equivalent(a.normalized().as_inner()), "{a} and its normal form");
+        assert_eq!(a.normalized().as_inner().normalized(), a.normalized(), "{a}: normalising is idempotent");
+        for b in corpus() {
+            let b = reference(b);
+            assert_eq!(a.equivalent(&b), a.normalized() == b.normalized(), "{a} and {b}");
+        }
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(testing::config(20_000))]
+
+    #[test]
+    fn an_iri_is_equivalent_to_its_resolution(
+        head in select(&["foo:", "http://h", "foo://"][..]),
+        segments in collection::vec(select(&["", "a", "b", ".", "..", "%2E", "%2e%2E", "a:b"][..]), 0..=5),
+    ) {
+        let mut text = String::from(head);
+        for segment in &segments {
+            text.push('/');
+            text.push_str(segment);
+        }
+        let Ok(iri) = Identifier::<&str, Unicode, Full>::parse(&text) else { return Ok(()) };
+        let base = Identifier::<&str, Unicode, Full>::parse("http://x/y").unwrap();
+        let resolved = iri.resolve_against(&base);
+        if !text.contains('%') {
+            proptest::prop_assert!(iri.equivalent(&resolved), "{} and {}", iri, resolved);
+        }
+        let normal = iri.normalized();
+        let again = normal.as_inner().resolve_against(&base);
+        proptest::prop_assert_eq!(again.as_str(), normal.as_str());
+    }
+}
+
+#[test]
+fn normalizing_a_reference_keeps_its_resolution() {
+    let references = [
+        "",
+        ".",
+        "./",
+        "..",
+        "../",
+        "a/..",
+        "a/../..",
+        "./a",
+        "../a",
+        "?q",
+        ".?q",
+        "#f",
+        ".#f",
+        "%2E",
+        "%2E%2E/a",
+        "a/./b/../c",
+        "//h/.",
+        "//h",
+        "/.",
+        "/a/..",
+        ".//a",
+        ".//",
+        "a/..//b",
+        ".//../b",
+        "..//a",
+        "/.//a",
+    ];
+    for base in ["http://a/b/c", "http://a/b/c/", "http://a", "foo:/a/b", "foo:a/b"] {
+        let base = Identifier::<&str, Unicode, Full>::parse(base).unwrap();
+        for text in references {
+            let original = reference(text).resolve_against(&base);
+            let normal = reference(text).normalized().as_inner().resolve_against(&base);
+            assert!(original.equivalent(&normal), "{text:?} against {base}: {original} and {normal}");
+        }
+    }
+}
+
+#[test]
+fn normalized_values_key_by_equivalence() {
+    let keys: HashSet<Normalized<Identifier<String, Unicode, Full>>> = ["HTTP://A/%7e", "http://a/~", "http://a/./~"]
+        .into_iter()
+        .map(|text| Identifier::<&str, Unicode, Full>::parse(text).unwrap().normalized().into_owned())
+        .collect();
+    assert_eq!(keys.len(), 1);
+}
+
+/// The order and the hash of normal forms are those of their texts, so both maps keep a key for each class of
+/// equivalent identifiers and no more.
+#[test]
+fn normalized_values_order_by_their_normal_text() {
+    let key = |text| Identifier::<&str, Unicode, Full>::parse(text).unwrap().normalized().into_owned();
+    let texts = ["http://b/", "HTTP://A/%7e", "http://a/./~", "http://a/B", "http://a/~", "HTTP://B"];
+    let ordered: BTreeSet<Normalized<Identifier<String, Unicode, Full>>> = texts.into_iter().map(key).collect();
+    let ordered: Vec<&str> = ordered.iter().map(|normal| normal.as_str()).collect();
+    assert_eq!(ordered, ["http://a/B", "http://a/~", "http://b", "http://b/"]);
+    let hashed: HashSet<Normalized<Identifier<String, Unicode, Full>>> = texts.into_iter().map(key).collect();
+    assert_eq!(hashed.len(), 4);
+}
+
+#[test]
+fn a_borrowed_normal_form_keeps_its_type_and_its_text() {
+    let normal = Identifier::<&str, Unicode, Full>::parse("HTTP://A:80")
+        .unwrap()
+        .normalized_for_scheme()
+        .into_owned();
+    let borrowed: Normalized<Identifier<&str, Unicode, Full>, SchemeBased> = normal.as_borrowed();
+    assert!(ptr::eq(borrowed.as_str(), normal.as_str()));
+    assert_eq!(borrowed, normal);
+    assert_eq!(testing::components(&borrowed), testing::components(&normal));
+    let copy = borrowed;
+    assert_eq!(copy.into_owned(), normal);
+}
+
+#[test]
+fn a_normal_form_keeps_its_type_in_another_storage() {
+    let normal = Identifier::<&str, Unicode, Full>::parse("HTTP://A:80")
+        .unwrap()
+        .normalized_for_scheme()
+        .into_owned();
+    // A borrowed form is `Copy`, so without a method of its own this call would reach the one of the identifier.
+    let shared: Normalized<Identifier<Arc<str>, Unicode, Full>, SchemeBased> = normal.as_borrowed().into_storage();
+    assert_eq!(shared, normal);
+    assert_eq!(testing::components(&shared), testing::components(&normal));
+    assert!(ptr::eq(shared.clone().as_str(), shared.as_str()));
+    let boxed: Normalized<Identifier<Box<str>, Unicode, Full>, SchemeBased> = normal.into_storage();
+    assert_eq!(boxed, shared);
+}
+
+#[test]
+fn normalized_borrows_an_already_normal_identifier() {
+    let text = "http://a/b";
+    let normal = Identifier::<&str, Unicode, Full>::parse(text).unwrap();
+    assert!(matches!(normal.normalized().into_inner().into_inner(), Cow::Borrowed(borrowed) if ptr::eq(borrowed, text)));
+    assert!(
+        matches!(Identifier::<&str, Unicode, Full>::parse("HTTP://a/b").unwrap().normalized().into_inner().into_inner(), Cow::Owned(owned) if owned == "http://a/b")
+    );
+    assert!(matches!(normal.normalized_for_scheme().into_inner().into_inner(), Cow::Borrowed(_)));
+    for text in ["../a", "./", "./a:b", ".//a", "http:/.//a"] {
+        assert!(matches!(reference(text).normalized().into_inner().into_inner(), Cow::Borrowed(_)), "{text:?}");
+    }
+    assert!(
+        matches!(Identifier::<&str, Unicode, Full>::parse("http://a:80/b").unwrap().normalized_for_scheme().into_inner().into_inner(), Cow::Owned(owned) if owned == "http://a/b")
+    );
+}
+
+#[test]
+fn into_normalized_reuses_the_buffer() {
+    let buffer = String::from("http://a/b");
+    let pointer = buffer.as_ptr();
+    let normal = Identifier::<String, Unicode, Full>::parse(buffer).unwrap().into_normalized();
+    let buffer = normal.into_inner().into_inner();
+    assert_eq!(buffer.as_ptr(), pointer);
+    let changed = Identifier::<String, Unicode, Full>::parse(String::from("HTTP://a/b"))
+        .unwrap()
+        .into_normalized();
+    assert_eq!(changed.as_str(), "http://a/b");
+    let scheme = Identifier::<String, Unicode, Full>::parse(String::from("http://a:80"))
+        .unwrap()
+        .into_normalized_for_scheme();
+    assert_eq!(scheme.as_str(), "http://a/");
+}
+
+#[test]
+fn normalized_equality_is_equivalence() {
+    for a in corpus() {
+        for b in corpus() {
+            let (a, b) = (reference(a), reference(b));
+            assert_eq!(a.normalized() == b.normalized(), a.equivalent(&b), "{a} and {b}");
+        }
+    }
+}
+
+#[test]
+fn scheme_based_is_its_own_rung() {
+    let (a, b) = (
+        Identifier::<&str, Unicode, Full>::parse("http://a:80").unwrap(),
+        Identifier::<&str, Unicode, Full>::parse("http://a/").unwrap(),
+    );
+    assert_eq!(a.normalized_for_scheme(), b.normalized_for_scheme());
+    assert_ne!(a.normalized(), b.normalized());
+}
+
+proptest::proptest! {
+    #![proptest_config(testing::config(20_000))]
+
+    #[test]
+    fn the_scheme_based_rung_refines_the_syntax_based_one(text in generator::identifiers()) {
+        let Ok(reference) = Identifier::<&str, Unicode, Reference>::parse(&text) else { return Ok(()) };
+        let (syntax, scheme) = (reference.normalized(), reference.normalized_for_scheme());
+        let through = syntax.normalized_for_scheme();
+        proptest::prop_assert_eq!(through.as_str(), scheme.as_str(), "{} through its syntax-based form", text);
+        let again = scheme.normalized();
+        proptest::prop_assert_eq!(again.as_str(), scheme.as_str(), "the scheme-based form of {} is not syntax-normal", text);
+    }
+}
+
+#[test]
+fn normalized_keeps_charset_and_form() {
+    let reference = Identifier::<&str, Ascii, Reference>::parse("./%7E").unwrap();
+    let normalized: Normalized<Identifier<Cow<'_, str>, Ascii, Reference>, SyntaxBased> = reference.normalized();
+    assert_eq!(normalized.as_str(), "~");
+}
+
+proptest::proptest! {
+    #![proptest_config(testing::config(20_000))]
+
+    #[test]
+    fn ipv6_literals_take_the_form_of_ipv6addr(pieces in array::uniform8(proptest::prop_oneof![
+        3 => Just(0u16),
+        1 => Just(0xFFFFu16),
+        2 => prelude::any::<u16>(),
+    ])) {
+        let [a, b, c, d, e, f, g, h] = pieces;
+        let long = std::format!("http://[{a:04X}:{b:04X}:{c:04X}:{d:04X}:{e:04X}:{f:04X}:{g:04X}:{h:04X}]/");
+        let normal = std::format!("http://[{}]/", Ipv6Addr::from(pieces));
+        let parse = |text: String| Identifier::<String, Unicode, Full>::parse(text).unwrap();
+        let (long, normal) = (parse(long), parse(normal));
+        let (form, again) = (long.normalized(), normal.normalized());
+        proptest::prop_assert_eq!(form.as_str(), normal.as_str());
+        proptest::prop_assert!(matches!(again.into_inner().into_inner(), Cow::Borrowed(_)));
+        proptest::prop_assert!(long.equivalent(&normal));
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(testing::config(20_000))]
+
+    #[test]
+    fn the_plain_test_never_misses_a_change(text in generator::identifiers()) {
+        use crate::identifier::normalize::{
+            Steps,
+            pieces::{Pieces, is_plainly_normal},
+        };
+        let Ok(reference) = Identifier::<&str, Unicode, Reference>::parse(&text) else { return Ok(()) };
+        for steps in [Steps::Syntax, Steps::Scheme] {
+            if is_plainly_normal(reference.parsed(), steps) {
+                proptest::prop_assert!(Pieces::of(reference.parsed(), steps).is_unchanged(), "{} on {:?}", text, steps);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_plain_test_holds_for_plain_identifiers() {
+    use crate::identifier::normalize::{Steps, pieces::is_plainly_normal};
+    for (text, syntax, scheme) in [
+        ("http://example.com/a/b?q#f", true, true),
+        ("http://example.com", true, false),
+        ("http://example.com:80/", true, false),
+        ("http://example.com:8080/", true, true),
+        ("http://example.com:/", true, false),
+        ("HTTP://example.com/", false, false),
+        ("http://Example.com/", false, false),
+        ("http://[::1]/", true, true),
+        ("http://[::0:1]/", false, false),
+        ("http://[2001:DB8::1]/", false, false),
+        ("http://[v1.x]/", true, true),
+        ("http://[V1.x]/", false, false),
+        ("http://a/%7e", false, false),
+        ("http://a/%E4%B8%AD?q=%2F#%C3%A9", true, true),
+        ("http://a/%2f", false, false),
+        ("http://a/%2E%2E/b", false, false),
+        ("http://%41/", false, false),
+        ("http://u%2F@a/", true, true),
+        ("http://u%2f@a/", false, false),
+        ("http://a/./b", false, false),
+        ("a:b/c", true, true),
+        ("a/b", true, true),
+        ("//h", true, true),
+    ] {
+        let reference = reference(text);
+        assert_eq!(is_plainly_normal(reference.parsed(), Steps::Syntax), syntax, "{text}");
+        assert_eq!(is_plainly_normal(reference.parsed(), Steps::Scheme), scheme, "{text}");
+    }
+}
+
+#[test]
+fn equivalent_paths_longer_than_the_stack_buffer() {
+    // Dot segments in paths past the 256 bytes of the stack buffer go through a `String`.
+    let long = "s".repeat(300);
+    for (a, b, equal) in [
+        (std::format!("http://h/{long}/x/../y"), std::format!("http://h/{long}/y"), true),
+        (std::format!("http://h/{long}/x/../y"), std::format!("http://h/{long}/z"), false),
+        (std::format!("{long}/a/../../b"), String::from("b"), true),
+        (std::format!("{long}/./a"), std::format!("{long}/a"), true),
+    ] {
+        let (a, b) = (reference(&a), reference(&b));
+        assert_eq!(a.equivalent(&b), equal, "{a} and {b}");
+        assert_eq!(a.normalized() == b.normalized(), equal, "{a} and {b}: normal forms");
+    }
+}

@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: invalid literal: a character is not allowed in its component
+ --> tests/ui/literal_with_space.rs:2:13
+  |
+2 |     let _ = iri_rs::iri!("http://a b");
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `main::__IRI_RS_LITERAL` failed inside this call
+  |
+note: inside `SyntaxError::abort`
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/error.rs
+  |
+  | impl SyntaxError {
+...
+  |     pub const fn abort(self) -> ! {
+...
+  |             Reason::InvalidCharacter { .. } => panic!("invalid literal: a character is not allowed in its component"),
+  |                                                ---------------------------------------------------------------------- in this macro invocation

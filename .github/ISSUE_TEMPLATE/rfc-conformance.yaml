@@ -1,0 +1,56 @@
+name: RFC Conformance
+description: Report a place where the crate does not follow RFC 3986 or RFC 3987, or RFC 8141 for a URN.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The crate follows RFC 3986 for a URI and RFC 3987 for an IRI. Where another library or the WHATWG URL Standard disagrees with them, the crate follows the RFCs.
+
+        These are on purpose:
+
+        - An identifier that RFC 8141 accepts as a URN is its own resolution, and takes the normal form of RFC 8141 section 3.1.
+        - `parse` follows the grammar of RFC 3987 section 2.2, so it accepts the bidirectional formatting characters that section 4.1 forbids.
+        - The normal form of an IRI applies neither the Unicode normalisation of RFC 3987 section 5.3.2.2 nor a case mapping beyond ASCII.
+        - An IPv6 address takes its RFC 5952 form in the normal form.
+  - type: input
+    id: section
+    attributes:
+      label: Section
+      description: The RFC and the section the crate does not follow.
+      placeholder: "RFC 3986 section 5.2.4"
+    validations:
+      required: true
+  - type: textarea
+    id: standard
+    attributes:
+      label: What the RFC says
+      description: Quote the text that requires the behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: What the crate does
+      description: The code, and the output or error that shows the difference.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: dependency
+    attributes:
+      label: Dependency line
+      description: The `iri-rs` line from your `Cargo.toml`.
+      placeholder: 'iri-rs = "5.0.0"'
+      render: toml
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+        - label: This is about what the RFC says, not about how another library behaves.
+          required: true

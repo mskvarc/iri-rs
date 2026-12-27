@@ -1,0 +1,23 @@
+# Permissive-only allow list. A license is added when a dependency first brings it in; an allowance no dependency
+# uses is a warning. Unicode-3.0 comes with the ICU4X data that `idna` maps domain names by, and with unicode-ident,
+# which the proc macros build with.
+
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.93
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

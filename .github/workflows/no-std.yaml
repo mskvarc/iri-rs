@@ -1,0 +1,32 @@
+name: no-std
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: no-std-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# thumbv7em-none-eabihf has no standard library, so a build that pulls in `std`, directly or through a dependency,
+# fails here instead of in a caller's firmware. A Dependabot pull request runs the quick check in check.yaml instead.
+jobs:
+  no-std:
+    name: cargo build (thumbv7em-none-eabihf)
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install --profile minimal
+      - run: rustup target add thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --no-default-features --target thumbv7em-none-eabihf --locked
+      - run: cargo build --no-default-features --features idna,serde,uuid1 --target thumbv7em-none-eabihf --locked

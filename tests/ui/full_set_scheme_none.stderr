@@ -1,0 +1,27 @@
+error[E0308]: mismatched types
+ --> tests/ui/full_set_scheme_none.rs:3:20
+  |
+3 |     iri.set_scheme(None);
+  |         ---------- ^^^^ expected `Scheme<'_>`, found `Option<_>`
+  |         |
+  |         arguments to this method are incorrect
+  |
+  = note: expected struct `iri_rs::component::Scheme<'_>`
+               found enum `Option<_>`
+note: method defined here
+ --> src/identifier/edit.rs
+  |
+  | impl<C: Charset> Identifier<String, C, Full> {
+...
+  |     pub fn set_scheme(&mut self, scheme: Scheme<'_>) {
+  |            ^^^^^^^^^^
+note: the `set_scheme` call is resolved to the method in `iri_rs::identifier::edit::<impl iri_rs::Identifier<std::string::String, C, iri_rs::form::Full>>`, shadowing the method of the same name on the inherent impl for `iri_rs::identifier::edit::<impl iri_rs::Identifier<std::string::String, C, iri_rs::form::Reference>>`
+ --> tests/ui/full_set_scheme_none.rs:3:9
+  |
+3 |     iri.set_scheme(None);
+  |         ^^^^^^^^^^ refers to `iri_rs::identifier::edit::<impl iri_rs::Identifier<std::string::String, C, iri_rs::form::Full>>::set_scheme`
+help: you might have meant to call the other method; you can use the fully-qualified path to call it explicitly
+  |
+3 -     iri.set_scheme(None);
+3 +     Identifier::set_scheme(&mut iri, None);
+  |

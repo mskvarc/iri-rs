@@ -1,0 +1,256 @@
+//! Where the components of an identifier are: [`Layout`], four `u32` offsets into its text, and [`Parsed`], the text
+//! with its layout, which every operation reads.
+//!
+//! All slicing of an identifier's text goes through the ranges here. Every boundary is the offset of an ASCII delimiter
+//! or of an end of the text, and the slices are taken with `str::get`, so no layout, even a wrong one, can make an
+//! accessor panic.
+
+use core::{ops::Range, slice::SliceIndex};
+
+/// The length of the longest text that a layout describes: what its `u32` offsets reach, or `isize::MAX` bytes, the
+/// length of the longest allocation, where that is less, as on a 32-bit target.
+const LONGEST: usize = if usize::BITS > u32::BITS { u32::MAX as usize } else { usize::MAX >> 1 };
+
+/// Whether a text of `len` bytes exists and fits the `u32` offsets of a layout.
+#[inline]
+pub(crate) const fn fits(len: usize) -> bool {
+    len <= LONGEST
+}
+
+/// The sum of `lengths`, saturated. A saturated sum never [`fits`], so a caller that checks the sum catches the
+/// overflow that several long texts give on a 32-bit target.
+#[cfg(feature = "alloc")]
+#[inline]
+pub(crate) fn total<const N: usize>(lengths: [usize; N]) -> usize {
+    lengths.into_iter().fold(0, usize::saturating_add)
+}
+
+/// Panics unless a text of `len` bytes fits the `u32` offsets of a layout. `parse` rejects a longer text, and every
+/// operation that can write a text longer than its input calls this before the result exists or the input changes, so
+/// none of them gives an identifier a saturated end.
+#[cfg(feature = "alloc")]
+#[inline]
+pub(crate) const fn check(len: usize) {
+    assert!(fits(len), "an identifier longer than 4 GiB has no layout");
+}
+
+/// The low 32 bits of `value`, which are `value` where it [`fits`].
+#[cfg(not(target_pointer_width = "16"))]
+#[inline]
+const fn low(value: usize) -> u32 {
+    let bytes = value.to_le_bytes();
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+/// `value` as a `u32`, which always fits.
+#[cfg(target_pointer_width = "16")]
+#[inline]
+const fn low(value: usize) -> u32 {
+    value as u32
+}
+
+/// `value` as a `u32` offset, saturated at `u32::MAX`. The operations that write a longer text call `check` before they
+/// return, so only `parse_unchecked` of a text past 4 GiB keeps a saturated end, and what that identifier gives is
+/// unspecified.
+#[inline]
+const fn offset(value: usize) -> u32 {
+    if fits(value) { low(value) } else { u32::MAX }
+}
+
+/// The index of the end of the scheme in [`Layout`].
+const SCHEME: usize = 0;
+/// The index of the end of the authority in [`Layout`].
+const AUTHORITY: usize = 1;
+/// The index of the end of the path in [`Layout`].
+const PATH: usize = 2;
+/// The index of the end of the query in [`Layout`].
+const QUERY: usize = 3;
+
+/// The component boundaries of an identifier's text.
+///
+/// - `scheme_end` is one past the `:` of the scheme, or 0 without a scheme.
+/// - `authority_end` is the end of the authority, or `scheme_end` without an authority. An authority starts with the
+///   `//` at `scheme_end`, so it exists exactly when `authority_end > scheme_end`.
+/// - `path_end` is the end of the path.
+/// - `query_end` is the end of the query, or `path_end` without a query.
+/// - A fragment exists when `query_end` is less than the length of the text, and follows the `#` at `query_end`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Layout {
+    /// The four ends, at [`SCHEME`], [`AUTHORITY`], [`PATH`] and [`QUERY`]. They sit in an array because four fields
+    /// that all end in `_end` break clippy's `struct_field_names`.
+    ends: [u32; 4],
+}
+
+impl Layout {
+    /// The layout of these boundaries, each saturated at `u32::MAX`.
+    #[inline]
+    pub(crate) const fn new(scheme_end: usize, authority_end: usize, path_end: usize, query_end: usize) -> Layout {
+        Layout {
+            ends: [offset(scheme_end), offset(authority_end), offset(path_end), offset(query_end)],
+        }
+    }
+
+    /// The layout of these boundaries in a text whose length the caller has checked with [`fits`], so none needs the
+    /// saturation of [`new`](Layout::new). The scanner takes it, where the four saturations cost 18 instructions per
+    /// `parse` on `x86_64` (measured).
+    #[inline]
+    pub(crate) const fn fitted(scheme_end: usize, authority_end: usize, path_end: usize, query_end: usize) -> Layout {
+        debug_assert!(
+            fits(scheme_end) && fits(authority_end) && fits(path_end) && fits(query_end),
+            "the caller checks the length of the text"
+        );
+        Layout {
+            ends: [low(scheme_end), low(authority_end), low(path_end), low(query_end)],
+        }
+    }
+
+    /// The layout of the same text after `by` bytes are written before it, each end saturated at `u32::MAX`.
+    #[cfg(feature = "alloc")]
+    #[inline]
+    pub(crate) const fn shifted(&self, by: usize) -> Layout {
+        Layout::new(self.scheme_end() + by, self.authority_end() + by, self.path_end() + by, self.query_end() + by)
+    }
+
+    /// One past the `:` of the scheme, or 0 without a scheme.
+    #[inline]
+    pub(crate) const fn scheme_end(&self) -> usize {
+        self.ends[SCHEME] as usize
+    }
+
+    /// The end of the authority, or [`scheme_end`](Layout::scheme_end) without an authority.
+    #[inline]
+    pub(crate) const fn authority_end(&self) -> usize {
+        self.ends[AUTHORITY] as usize
+    }
+
+    /// The end of the path.
+    #[inline]
+    pub(crate) const fn path_end(&self) -> usize {
+        self.ends[PATH] as usize
+    }
+
+    /// The end of the query, or [`path_end`](Layout::path_end) without a query.
+    #[inline]
+    pub(crate) const fn query_end(&self) -> usize {
+        self.ends[QUERY] as usize
+    }
+
+    /// Whether there is a scheme.
+    #[inline]
+    pub(crate) const fn has_scheme(&self) -> bool {
+        self.ends[SCHEME] > 0
+    }
+
+    /// Whether there is an authority.
+    #[inline]
+    pub(crate) const fn has_authority(&self) -> bool {
+        self.ends[AUTHORITY] > self.ends[SCHEME]
+    }
+
+    /// The scheme, without its `:`.
+    #[inline]
+    pub(crate) const fn scheme(&self) -> Option<Range<usize>> {
+        if self.has_scheme() { Some(0..self.scheme_end() - 1) } else { None }
+    }
+
+    /// The authority, without its `//`.
+    #[inline]
+    pub(crate) const fn authority(&self) -> Option<Range<usize>> {
+        if self.has_authority() {
+            let start = self.scheme_end() + 2;
+            let end = self.authority_end();
+            Some(if start <= end { start..end } else { end..end })
+        } else {
+            None
+        }
+    }
+
+    /// The path.
+    #[inline]
+    pub(crate) const fn path(&self) -> Range<usize> {
+        self.authority_end()..self.path_end()
+    }
+
+    /// The query, without its `?`.
+    #[inline]
+    pub(crate) const fn query(&self) -> Option<Range<usize>> {
+        if self.ends[QUERY] > self.ends[PATH] {
+            Some(self.path_end() + 1..self.query_end())
+        } else {
+            None
+        }
+    }
+
+    /// Everything before the fragment's `#`, or the whole text of `len` bytes.
+    #[cfg(feature = "alloc")]
+    #[inline]
+    pub(crate) const fn before_fragment(&self, len: usize) -> usize {
+        if self.query_end() < len { self.query_end() } else { len }
+    }
+}
+
+/// The text of an identifier with its layout, apart from its storage, charset and form: what the operations read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Parsed<'a> {
+    /// The text as written.
+    pub(crate) text: &'a str,
+    /// Where its components end.
+    pub(crate) layout: Layout,
+}
+
+impl<'a> Parsed<'a> {
+    /// The part of the text at `range`, or the empty string where the range does not fit, which no layout of this crate
+    /// gives.
+    #[inline]
+    pub(crate) fn get(self, range: impl SliceIndex<str, Output = str>) -> &'a str {
+        self.text.get(range).unwrap_or_default()
+    }
+
+    /// The scheme, without its `:`.
+    #[inline]
+    pub(crate) fn scheme(self) -> Option<&'a str> {
+        self.layout.scheme().map(|range| self.get(range))
+    }
+
+    /// The authority, without its `//`.
+    #[inline]
+    pub(crate) fn authority(self) -> Option<&'a str> {
+        self.layout.authority().map(|range| self.get(range))
+    }
+
+    /// The path.
+    #[inline]
+    pub(crate) fn path(self) -> &'a str {
+        self.get(self.layout.path())
+    }
+
+    /// The query, without its `?`.
+    #[inline]
+    pub(crate) fn query(self) -> Option<&'a str> {
+        self.layout.query().map(|range| self.get(range))
+    }
+
+    /// The fragment, without its `#`. It runs to the end, so its slice needs one boundary test, not two.
+    #[inline]
+    pub(crate) fn fragment(self) -> Option<&'a str> {
+        let hash = self.layout.query_end();
+        (hash < self.text.len()).then(|| self.get(hash + 1..))
+    }
+
+    /// The scheme with its `:`, or the empty text.
+    #[cfg(feature = "alloc")]
+    #[inline]
+    pub(crate) fn scheme_part(self) -> &'a str {
+        self.get(..self.layout.scheme_end())
+    }
+
+    /// The authority with its `//`, or the empty text.
+    #[cfg(feature = "alloc")]
+    #[inline]
+    pub(crate) fn authority_part(self) -> &'a str {
+        self.get(self.layout.scheme_end()..self.layout.authority_end())
+    }
+}
+
+#[cfg(test)]
+mod tests;

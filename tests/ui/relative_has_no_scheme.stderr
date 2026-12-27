@@ -1,0 +1,9 @@
+error[E0599]: no method named `scheme` found for struct `Identifier<&str, Unicode, iri_rs::form::Relative>` in the current scope
+ --> tests/ui/relative_has_no_scheme.rs:3:22
+  |
+3 |     let _ = relative.scheme();
+  |                      ^^^^^^ method not found in `Identifier<&str, Unicode, iri_rs::form::Relative>`
+  |
+  = note: the method was found for
+          - `Identifier<S, C, iri_rs::form::Full>`
+          - `Identifier<S, C, iri_rs::form::Reference>`

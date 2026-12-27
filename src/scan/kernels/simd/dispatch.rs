@@ -1,0 +1,172 @@
+//! The dispatcher of the SIMD kernels, and the one place that calls them.
+//!
+//! Each call names the `cfg` or the run-time detection that guarantees the kernel's feature.
+#![expect(unsafe_code, reason = "calls of target-feature kernels whose feature is checked")]
+
+#[cfg(target_arch = "aarch64")]
+use crate::scan::kernels::simd::aarch64;
+#[cfg(any(test, iri_rs_fuzzing))]
+use crate::scan::kernels::simd::beyond::assert_onward;
+#[cfg(target_arch = "x86_64")]
+use crate::scan::kernels::simd::x86_64;
+use crate::scan::{
+    class::is,
+    kernels::scalar::{LONG_FROM, short},
+};
+
+/// The class-skip kernel of the run-time scanner. A stop at the first byte costs one table lookup. On `aarch64` the
+/// NEON kernel runs from there on any input of 16 bytes or more, with one load of the input's last 16 bytes for a short
+/// remainder, and the table runs on shorter input. On `x86_64` the SIMD kernel runs from 16 remaining bytes, and on any
+/// input of 32 bytes or more, where a short remainder takes one window that ends at the end of the input. That window
+/// removes the branch misses of the table's exit on real lists of URLs, and costs a few nanoseconds on one short text
+/// parsed again and again (measured). SWAR runs in constant evaluation only, because on the run-time scanner the table
+/// beats it below 16 bytes and the SIMD kernels beat it above. It always inlines: as a call of its own, which LLVM made
+/// of it for the larger scanner of the IRI charset, its call and setup cost more than the stop at the first byte it
+/// settles.
+#[expect(clippy::inline_always, reason = "measured: LLVM leaves it out of line in the scanner of the IRI charset")]
+#[inline(always)]
+pub(crate) fn runtime<const K: u8>(bytes: &[u8], start: usize) -> usize {
+    let rest = bytes.len().saturating_sub(start);
+    if rest == 0 || !is(bytes[start], K) {
+        return start;
+    }
+    if rest >= LONG_FROM || bytes.len() >= WINDOW_FROM {
+        wide::<K>(bytes, start)
+    } else {
+        short::<K>(bytes, start)
+    }
+}
+
+/// The input length from which the SIMD kernel takes a remainder shorter than 16 bytes in one window that ends at the
+/// end of the input: 16 bytes on `aarch64`, and 32 on `x86_64`, where the window is one AVX2 load on a CPU with AVX2.
+const WINDOW_FROM: usize = if cfg!(target_arch = "aarch64") { 16 } else { 32 };
+
+/// The SIMD kernel on `aarch64`: the NEON nibble lookup.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn wide<const K: u8>(bytes: &[u8], start: usize) -> usize {
+    // SAFETY: the `cfg` on this module guarantees NEON, which the kernel enables.
+    unsafe { aarch64::skip::<K>(bytes, start) }
+}
+
+/// The kernel onward from the escape or the character beyond ASCII at `start` on `x86_64`, the AVX2 or the SSSE3 kernel
+/// that passes the escapes of each step and in an IRI (`U`) the characters that their lead byte settles. It returns
+/// `start` on input shorter than 16 bytes and on a CPU without SSSE3.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn onward<const K: u8, const U: bool>(bytes: &[u8], start: usize) -> usize {
+    if bytes.len() < 16 {
+        start
+    } else if avx2() {
+        // SAFETY: `avx2()` holds only where AVX2 is enabled at compile time or detected at run time.
+        unsafe { x86_64::avx2_onward::<K, U>(bytes, start) }
+    } else if ssse3() {
+        // SAFETY: `ssse3()` holds only where SSSE3 is enabled at compile time or detected at run time.
+        unsafe { x86_64::ssse3_onward::<K, U>(bytes, start) }
+    } else {
+        start
+    }
+}
+
+/// The kernel onward from the escape or the character beyond ASCII at `start` on `aarch64`, the NEON kernel that passes
+/// the escapes of each step and in an IRI (`U`) the characters that their lead byte settles. It returns `start` on
+/// input shorter than 16 bytes.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub(crate) fn onward<const K: u8, const U: bool>(bytes: &[u8], start: usize) -> usize {
+    if bytes.len() < 16 {
+        start
+    } else {
+        // SAFETY: the `cfg` on this module guarantees NEON, which the kernel enables.
+        unsafe { aarch64::onward::<K, U>(bytes, start) }
+    }
+}
+
+/// The SIMD kernel on `x86_64`: the AVX2 kernel where the CPU has AVX2, the SSSE3 nibble lookup where it has SSSE3, and
+/// SSE2 range compares otherwise.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn wide<const K: u8>(bytes: &[u8], start: usize) -> usize {
+    if avx2() {
+        // SAFETY: `avx2()` holds only where AVX2 is enabled at compile time or detected at run time.
+        unsafe { x86_64::avx2::<K>(bytes, start) }
+    } else if ssse3() {
+        // SAFETY: `ssse3()` holds only where SSSE3 is enabled at compile time or detected at run time.
+        unsafe { x86_64::ssse3::<K>(bytes, start) }
+    } else {
+        // SAFETY: the `cfg` on this module guarantees SSE2, which the kernel enables.
+        unsafe { x86_64::sse2::<K>(bytes, start) }
+    }
+}
+
+/// Checks every SIMD kernel the CPU has over the class `K` from `start` against the table, and every kernel onward
+/// against its contract, in a run of a URI and of an IRI. The dispatcher calls a SIMD kernel only on a long input, and
+/// on a short one every kernel runs the table, so any length serves.
+#[cfg(any(test, iri_rs_fuzzing))]
+#[track_caller]
+pub(crate) fn assert_agree<const K: u8>(bytes: &[u8], start: usize) {
+    use crate::scan::kernels::scalar::table;
+
+    let expected = table::<K>(bytes, start);
+    assert_eq!(
+        wide::<K>(bytes, start),
+        expected,
+        "the dispatched SIMD kernel on {bytes:?} from {start} over {K:#x}"
+    );
+    assert_onward::<K, false>(bytes, start, onward::<K, false>(bytes, start), "the kernel onward");
+    assert_onward::<K, true>(bytes, start, onward::<K, true>(bytes, start), "the kernel onward");
+    #[cfg(target_arch = "x86_64")]
+    assert_x86_64_agree::<K>(bytes, start, expected);
+}
+
+/// Checks each `x86_64` kernel the CPU has, whichever the dispatcher picks, against the table's answer `expected`.
+#[cfg(all(target_arch = "x86_64", any(test, iri_rs_fuzzing)))]
+#[track_caller]
+fn assert_x86_64_agree<const K: u8>(bytes: &[u8], start: usize, expected: usize) {
+    // SAFETY: the `cfg` on this module guarantees SSE2, which the kernel enables.
+    assert_eq!(unsafe { x86_64::sse2::<K>(bytes, start) }, expected, "SSE2");
+    if std::is_x86_feature_detected!("ssse3") {
+        // SAFETY: SSSE3 was detected just now.
+        assert_eq!(unsafe { x86_64::ssse3::<K>(bytes, start) }, expected, "SSSE3");
+        // SAFETY: SSSE3 was detected just now.
+        assert_onward::<K, false>(bytes, start, unsafe { x86_64::ssse3_onward::<K, false>(bytes, start) }, "SSSE3 onward");
+        // SAFETY: SSSE3 was detected just now.
+        assert_onward::<K, true>(bytes, start, unsafe { x86_64::ssse3_onward::<K, true>(bytes, start) }, "SSSE3 onward");
+    }
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 was detected just now.
+        assert_eq!(unsafe { x86_64::avx2::<K>(bytes, start) }, expected, "AVX2");
+        // SAFETY: AVX2 was detected just now.
+        assert_onward::<K, false>(bytes, start, unsafe { x86_64::avx2_onward::<K, false>(bytes, start) }, "AVX2 onward");
+        // SAFETY: AVX2 was detected just now.
+        assert_onward::<K, true>(bytes, start, unsafe { x86_64::avx2_onward::<K, true>(bytes, start) }, "AVX2 onward");
+    }
+}
+
+/// Whether the CPU has AVX2: known at compile time where the target enables it, and detected at run time otherwise.
+#[cfg(all(target_arch = "x86_64", feature = "std"))]
+#[inline]
+fn avx2() -> bool {
+    cfg!(target_feature = "avx2") || std::is_x86_feature_detected!("avx2")
+}
+
+/// Whether the CPU has AVX2, known only at compile time without `std`.
+#[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+#[inline]
+const fn avx2() -> bool {
+    cfg!(target_feature = "avx2")
+}
+
+/// Whether the CPU has SSSE3: known at compile time where the target enables it, and detected at run time otherwise.
+#[cfg(all(target_arch = "x86_64", feature = "std"))]
+#[inline]
+fn ssse3() -> bool {
+    cfg!(target_feature = "ssse3") || std::is_x86_feature_detected!("ssse3")
+}
+
+/// Whether the CPU has SSSE3, known only at compile time without `std`.
+#[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+#[inline]
+const fn ssse3() -> bool {
+    cfg!(target_feature = "ssse3")
+}

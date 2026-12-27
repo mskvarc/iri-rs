@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: invalid literal: a URI holds a non-ASCII character
+ --> tests/ui/uri_literal_beyond_ascii.rs:2:13
+  |
+2 |     let _ = iri_rs::uri!("http://\u{e9}");
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `main::__IRI_RS_LITERAL` failed inside this call
+  |
+note: inside `SyntaxError::abort`
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/error.rs
+  |
+  | impl SyntaxError {
+...
+  |     pub const fn abort(self) -> ! {
+...
+  |             Reason::NotAscii { .. } => panic!("invalid literal: a URI holds a non-ASCII character"),
+  |                                        ------------------------------------------------------------ in this macro invocation
