@@ -73,6 +73,10 @@ fn the_scan_answers_for_common_texts() {
         "http://192.168.10.254/index.html",
         "http://[2001:db8::7]/c=GB?objectClass?one",
         "http://[::1]:8080",
+        "http://[::ffff:192.0.2.1]/a",
+        "http://user:secret@[2001:db8::7]:80/a",
+        "https://example.org/?a=\u{e000}\u{f8ff}\u{f0000}",
+        "https://example.org/a\u{e000}",
         "file:///usr/share/doc/a%20b/readme.txt",
         "urn:isbn:0451450523",
         "urn:example:a?+b?=c#d",
@@ -96,6 +100,35 @@ fn the_scan_answers_for_common_texts() {
             let long = format!("{text}{}", "x".repeat(len));
             assert!(answers(&long), "{long:?}");
         }
+    }
+}
+
+/// Every text of 1 and 2 ASCII bytes, and every one of 3 of the bytes that a reference reads in its own way.
+#[test]
+fn the_scan_agrees_with_the_scanner_on_the_shortest_texts() {
+    let check_bytes = |bytes: &[u8]| {
+        let text = str::from_utf8(bytes).unwrap();
+        assert_whole_agrees(text);
+        check_as::<Unicode, Reference>(text);
+        check_as::<Ascii, Full>(text);
+        check_as::<Ascii, Relative>(text);
+    };
+    for first in 0..0x80 {
+        check_bytes(&[first]);
+        for second in 0..0x80 {
+            check_bytes(&[first, second]);
+        }
+    }
+    let bytes = b"/?#:@%[]a1.-+ <\x7f";
+    for &first in bytes {
+        for &second in bytes {
+            for &third in bytes {
+                check_bytes(&[first, second, third]);
+            }
+        }
+    }
+    for text in ["\u{e9}", "\u{80}", "a\u{e9}", "?\u{e9}", "#\u{e9}", "\u{4e2d}", "\u{e000}"] {
+        check(text);
     }
 }
 
@@ -191,6 +224,25 @@ fn the_scan_takes_only_the_characters_of_an_iri() {
     }
 }
 
+/// Every authority of up to 6 of a letter, a digit, `:` and `@`, with a path, a query or nothing after it, at the start of
+/// the text and where it ends at the offsets around 32.
+#[test]
+fn the_scan_agrees_with_the_scanner_on_authorities() {
+    for len in 0..=6 {
+        for number in 0..4_usize.pow(len) {
+            let authority: String = (0..len).map(|place| ['h', '8', ':', '@'][number / 4_usize.pow(place) % 4]).collect();
+            for end in ["", "/", "/a/path?a=b", "?a=b/c:d@e", "#a:80/b"] {
+                check_as::<Ascii, Full>(&format!("https://{authority}{end}"));
+                check_as::<Ascii, Reference>(&format!("//{authority}{end}"));
+                for filling in 18..=24 {
+                    let filling = "f".repeat(filling);
+                    check_as::<Ascii, Full>(&format!("https://{filling}{authority}{end}"));
+                }
+            }
+        }
+    }
+}
+
 /// Every string of up to 9 of `1`, `:` and `[`, and every address of groups of up to 5 digits with one or two `::`, or
 /// none, as an IP literal.
 #[test]
@@ -222,6 +274,43 @@ fn the_scan_agrees_with_the_scanner_on_ip_literals() {
                     check_as::<Ascii, Reference>(&format!("{start}{address}{end}"));
                 }
             }
+        }
+    }
+    for address in [
+        "::1.2.3.4",
+        "::1.2.3.256",
+        "::1.2.3",
+        "::1.2.3.4.5",
+        "::01.2.3.4",
+        "1:2:3:4:5:6:1.2.3.4",
+        "1:2:3:4:5:1.2.3.4",
+        "1:2:3:4:5:6:7:1.2.3.4",
+        "1::5:6:1.2.3.4",
+        "1:2:3:4:5::1.2.3.4",
+        "1:2:3:4:5:6::1.2.3.4",
+        "1.2.3.4",
+        ":1.2.3.4",
+        "1.2.3.4::",
+        "::1.2.3.4:5",
+        "::a.2.3.4",
+        "::ffff:255.255.255.255",
+        "1:::1.2.3.4",
+        "12345::1.2.3.4",
+        "v1.a:b",
+        "v.a",
+        "::.",
+        "::1.",
+        "::1.2.3.4 ",
+    ] {
+        for (start, end) in [
+            ("http://[", "]"),
+            ("http://u:p@[", "]:80/a?b"),
+            ("https://u@[", "]/a/b/c?d#e"),
+            ("//@[", "]:8x"),
+            ("http://a:80@[", "]"),
+            ("http://a@b@[", "]/"),
+        ] {
+            check(&format!("{start}{address}{end}"));
         }
     }
     assert!(is_ipv6(0b110, 0b1001, 4), "`a::b`");
@@ -257,8 +346,8 @@ fn a_path_after_an_ip_literal_may_start_with_two_slashes() {
     assert_eq!(error.offset(), 14);
 }
 
-/// Every sequence of up to 5 pieces that a scan reads in a way of its own. Each is also tried with plain bytes before it or
-/// after its second piece, as many as put its middle at the offsets 16, 32 and 64, where the loads of the levels end.
+/// Every sequence of up to 5 pieces that a scan reads in a way of its own. Each is also tried with plain bytes before it,
+/// after its second piece or after its last, about as many as fill 16, 32 and 64 bytes, where the loads of the levels end.
 /// Without optimisation the sequences have up to 4 pieces.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_every_sequence_of_pieces() {
@@ -285,17 +374,19 @@ fn the_scan_agrees_with_the_scanner_on_every_sequence_of_pieces() {
     for count in 1..=longest {
         for number in 0..SEQUENCE.len().pow(count) {
             let piece = |place: u32| SEQUENCE[number / SEQUENCE.len().pow(place) % SEQUENCE.len()];
-            let len: usize = (0..count).map(|place| piece(place).len()).sum();
-            for (offset, before) in [(0_usize, 0), (16, 0), (32, 0), (64, 0), (16, 2), (32, 2), (64, 2)] {
-                if before >= count {
-                    continue;
-                }
+            text.clear();
+            text.extend((0..count).map(piece));
+            assert_whole_agrees(&text);
+            let len = text.len();
+            for (offset, before) in [0, 2, count].into_iter().flat_map(|before| [16_usize, 32, 64].map(|offset| (offset, before))) {
                 text.clear();
-                for place in 0..count {
+                for place in 0..=count {
                     if place == before {
                         text.extend(iter::repeat_n('f', offset.saturating_sub(len / 2)));
                     }
-                    text.push_str(piece(place));
+                    if place < count {
+                        text.push_str(piece(place));
+                    }
                 }
                 assert_whole_agrees(&text);
                 settled += usize::from(whole::<true>(text.as_bytes()).layout().is_some());
@@ -326,13 +417,14 @@ const PIECES: &[&str] = &[
     "%e4%bd%a0",
     ":80",
     "[::1]",
-    "@[::1]",
     "[v1.a]",
     "[",
     "]",
     "%",
     "%4",
     "%zz",
+    "@[::1]",
+    "[::1.2.3.4]",
     " ",
     "\0",
     "\u{7f}",

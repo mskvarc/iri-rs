@@ -281,17 +281,28 @@ pub(crate) mod runtime {
     }
 
     /// [`parse`] of a text for which the kernel `whole` gave `ends` and no layout that `F` takes: the error of a known
-    /// fault, or what the scanner finds.
+    /// fault, or what the scanner finds. The scanner has a call of its own, because its many registers would be saved for
+    /// every fault.
     #[inline(never)]
     fn left<C: Charset, F: Form>(bytes: &[u8], ends: Ends) -> Result<Layout, SyntaxError> {
-        match ends.fault() {
-            Some((scheme_end, at, component)) if follows::<F>(scheme_end) => Err(if bytes[at] == b'%' {
-                SyntaxError::new(at, Reason::InvalidPercentEncoding { component })
-            } else {
-                invalid::<C>(bytes, at, component)
-            }),
-            _ => scan_bytes::<C, F, Checked>(bytes),
-        }
+        let Some((_, at, component)) = ends.fault().filter(|fault| follows::<F>(fault.0)) else {
+            return scan_left::<C, F>(bytes);
+        };
+        let byte = bytes[at];
+        Err(if byte == b'%' {
+            SyntaxError::new(at, Reason::InvalidPercentEncoding { component })
+        } else if byte.is_ascii() {
+            let character = char::from(byte);
+            SyntaxError::new(at, Reason::InvalidCharacter { character, component })
+        } else {
+            invalid::<C>(bytes, at, component)
+        })
+    }
+
+    /// What the scanner finds in a text that the kernel `whole` leaves.
+    #[inline(never)]
+    fn scan_left<C: Charset, F: Form>(bytes: &[u8]) -> Result<Layout, SyntaxError> {
+        scan_bytes::<C, F, Checked>(bytes)
     }
 
     /// The layout of `bytes`, whose first `from` bytes are a checked text of layout `layout` that ends in its path,

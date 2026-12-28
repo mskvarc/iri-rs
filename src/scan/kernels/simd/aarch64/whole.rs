@@ -9,6 +9,7 @@ use core::arch::aarch64::{
     vceqq_u8,
     vceqzq_u8,
     vcgtq_u8,
+    vcltq_u8,
     vcombine_u8,
     vcreate_u8,
     vdupq_n_u8,
@@ -36,6 +37,7 @@ use core::arch::aarch64::{
     vsliq_n_u8,
     vsraq_n_u8,
     vsriq_n_u8,
+    vsubq_u8,
     vtstq_u8,
     vuzp1q_u8,
     vuzp2q_u8,
@@ -43,7 +45,7 @@ use core::arch::aarch64::{
 
 use crate::scan::kernels::simd::{
     Nibbles,
-    whole::{AtLeast, FILL, PAIRS, short, whole_scan},
+    whole::{AtLeast, FILL, MARKS, PAIRS, short, whole_scan},
 };
 
 /// 32 bytes, as two registers.
@@ -229,6 +231,13 @@ fn zeros16(classes: uint8x16_t) -> u64 {
     mask16(vceqzq_u8(classes))
 }
 
+/// The mask of the marks of [`PLAIN`] in 16 classes.
+#[inline]
+#[target_feature(enable = "neon")]
+fn marks16(classes: uint8x16_t) -> u64 {
+    mask16(vcgtq_u8(classes, vdupq_n_u8(0x1F)))
+}
+
 /// The mask of the marks of [`PLAIN`], which are the classes from `0x20` up.
 #[inline]
 #[target_feature(enable = "neon")]
@@ -242,6 +251,22 @@ fn marks(classes: Half) -> u64 {
 #[target_feature(enable = "neon")]
 fn zeros(classes: Half) -> u64 {
     mask((vceqzq_u8(classes.0), vceqzq_u8(classes.1)))
+}
+
+/// The mask of the bytes equal to `byte`.
+#[inline]
+#[target_feature(enable = "neon")]
+fn same(text: Half, byte: u8) -> u64 {
+    let byte = vdupq_n_u8(byte);
+    mask((vceqq_u8(text.0, byte), vceqq_u8(text.1, byte)))
+}
+
+/// The mask of the digits `0` to `9`.
+#[inline]
+#[target_feature(enable = "neon")]
+fn digits(text: Half) -> u64 {
+    let (zero, ten) = (vdupq_n_u8(b'0'), vdupq_n_u8(10));
+    mask((vcltq_u8(vsubq_u8(text.0, zero), ten), vcltq_u8(vsubq_u8(text.1, zero), ten)))
 }
 
 /// The bitmap of a text from that of two halves, the second of which starts at `second` and may repeat bytes of the first.
@@ -308,6 +333,32 @@ fn equal(first: Half, last: Half, second: usize, byte: u8) -> u64 {
 #[target_feature(enable = "neon")]
 fn settled(classes: Half, text: Half) -> Half {
     (vsraq_n_u8::<7>(classes.0, text.0), vsraq_n_u8::<7>(classes.1, text.1))
+}
+
+/// Whether two halves hold a byte beyond ASCII.
+#[inline]
+#[target_feature(enable = "neon")]
+fn beyond_ascii(first: Half, last: Half) -> bool {
+    vmaxvq_u8(vmaxq_u8(vmaxq_u8(first.0, first.1), vmaxq_u8(last.0, last.1))) >= 0x80
+}
+
+/// Whether two halves of classes hold a mark of [`TEXT`].
+#[inline]
+#[target_feature(enable = "neon")]
+fn marked(first: Half, last: Half) -> bool {
+    let any = vorrq_u8(vorrq_u8(first.0, first.1), vorrq_u8(last.0, last.1));
+    vmaxvq_u8(vandq_u8(any, vdupq_n_u8(MARKS))) != 0
+}
+
+/// Not 0 for each class of [`TEXT`] that is 0 or has a mark.
+#[inline]
+#[target_feature(enable = "neon")]
+fn odd(classes: Half) -> Half {
+    let marks = vdupq_n_u8(MARKS);
+    (
+        vorrq_u8(vceqzq_u8(classes.0), vandq_u8(classes.0, marks)),
+        vorrq_u8(vceqzq_u8(classes.1), vandq_u8(classes.1, marks)),
+    )
 }
 
 /// Whether two halves hold a lead byte that does not settle its character: `0xC2`, or one from `0xEE` up.

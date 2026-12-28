@@ -8,6 +8,7 @@
 use core::arch::x86_64::{
     __m128i,
     __m256i,
+    _mm_adds_epu8,
     _mm_and_si128,
     _mm_cmpeq_epi8,
     _mm_loadu_si128,
@@ -40,7 +41,7 @@ use core::arch::x86_64::{
 
 use crate::scan::kernels::simd::{
     Nibbles,
-    whole::{AtLeast, FILL, PAIRS, short, whole_scan},
+    whole::{AtLeast, FILL, MARKS, PAIRS, short, whole_scan},
 };
 
 /// 32 bytes.
@@ -247,6 +248,13 @@ fn zeros16(classes: __m128i) -> u64 {
     equal16(classes, 0)
 }
 
+/// The mask of the marks of [`PLAIN`] in 16 classes, as [`marks`] finds them.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn marks16(classes: __m128i) -> u64 {
+    u64::from(_mm_movemask_epi8(_mm_adds_epu8(classes, _mm_set1_epi8(0x60))).cast_unsigned())
+}
+
 /// The mask of the marks of [`PLAIN`], which are the classes from `0x20` up, with bit 32 set. A saturating sum with
 /// `0x60` reaches bit 7 from there.
 #[inline]
@@ -260,6 +268,21 @@ fn marks(classes: Half) -> u64 {
 #[target_feature(enable = "avx2")]
 fn zeros(classes: Half) -> u64 {
     top_bits(_mm256_cmpeq_epi8(classes, _mm256_setzero_si256()))
+}
+
+/// The mask of the bytes equal to `byte`.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn same(text: Half, byte: u8) -> u64 {
+    top_bits(_mm256_cmpeq_epi8(text, _mm256_set1_epi8(byte.cast_signed())))
+}
+
+/// The mask of the digits `0` to `9`.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn digits(text: Half) -> u64 {
+    let value = _mm256_sub_epi8(text, _mm256_set1_epi8(b'0'.cast_signed()));
+    top_bits(_mm256_cmpeq_epi8(_mm256_min_epu8(value, _mm256_set1_epi8(9)), value))
 }
 
 /// The bitmaps of the marks of [`TEXT`]: `?` in bit 7, `#` in bit 5 and `%` in bit 3.
@@ -293,6 +316,28 @@ fn equal(first: Half, last: Half, second: usize, byte: u8) -> u64 {
 #[target_feature(enable = "avx2")]
 fn settled(classes: Half, text: Half) -> Half {
     _mm256_sub_epi8(classes, _mm256_cmpgt_epi8(_mm256_setzero_si256(), text))
+}
+
+/// Whether two halves hold a byte beyond ASCII.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn beyond_ascii(first: Half, last: Half) -> bool {
+    top_bits(_mm256_or_si256(first, last)) != 0
+}
+
+/// Whether two halves of classes hold a mark of [`TEXT`].
+#[inline]
+#[target_feature(enable = "avx2")]
+fn marked(first: Half, last: Half) -> bool {
+    _mm256_testz_si256(_mm256_or_si256(first, last), _mm256_set1_epi8(MARKS.cast_signed())) == 0
+}
+
+/// Not 0 for each class of [`TEXT`] that is 0 or has a mark.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn odd(classes: Half) -> Half {
+    let marked = _mm256_and_si256(classes, _mm256_set1_epi8(MARKS.cast_signed()));
+    _mm256_or_si256(_mm256_cmpeq_epi8(classes, _mm256_setzero_si256()), marked)
 }
 
 /// Whether two halves hold a lead byte that does not settle its character: `0xC2`, or one from `0xEE` up.
