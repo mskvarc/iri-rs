@@ -27,13 +27,7 @@ fn mapped_layout(parsed: Parsed<'_>) -> Layout {
     let mut moved = 0;
     let mut from = 0;
     let mut at = |end: usize| {
-        moved += 2 * text
-            .as_bytes()
-            .get(from..end)
-            .unwrap_or_default()
-            .iter()
-            .filter(|byte| !byte.is_ascii())
-            .count();
+        moved += 2 * search::count_beyond_ascii(text.as_bytes().get(from..end).unwrap_or_default());
         from = from.max(end);
         end + moved
     };

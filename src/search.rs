@@ -240,6 +240,17 @@ fn rfind_long(bytes: &[u8], needle: u8) -> Option<usize> {
     memchr::memrchr(needle, bytes.get(..from).unwrap_or_default())
 }
 
+/// How many bytes of `bytes` are beyond ASCII, eight per step. A multiply adds up the one bit of each such byte.
+#[cfg(feature = "alloc")]
+#[inline]
+pub(crate) fn count_beyond_ascii(bytes: &[u8]) -> usize {
+    let in_word = |word: u64| (((word & HIGH) >> 7).wrapping_mul(ONES) >> 56) as usize;
+    let (words, rest) = bytes.as_chunks();
+    words
+        .iter()
+        .fold(in_word(short_word(rest)), |total, &word| total + in_word(u64::from_le_bytes(word)))
+}
+
 /// Whether `text` is all ASCII, 16 bytes per step.
 #[cfg(feature = "alloc")]
 #[inline]

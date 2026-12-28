@@ -2,7 +2,7 @@ use std::vec::Vec;
 
 use crate::search::{self, before, contains, count, find, rfind, same};
 #[cfg(feature = "alloc")]
-use crate::search::{common_prefix, is_ascii};
+use crate::search::{common_prefix, count_beyond_ascii, is_ascii};
 
 /// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each set of up to two positions, and
 /// bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20, with at most one
@@ -110,4 +110,17 @@ fn is_ascii_agrees_with_the_method_of_str() {
             }
         }
     }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn bytes_beyond_ascii_are_counted_at_every_place() {
+    for len in 0..=40 {
+        for period in 1..=11 {
+            let text: Vec<u8> = (0..len).map(|at| if at % period == 0 { 0x80 + at } else { 0x7F - at }).collect();
+            let expected = (0..len).step_by(period.into()).count();
+            assert_eq!(count_beyond_ascii(&text), expected, "{len} {period}");
+        }
+    }
+    assert_eq!(count_beyond_ascii(&[0xFF; 1000]), 1000);
 }
