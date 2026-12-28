@@ -11,7 +11,12 @@ use crate::{
     append::Writer,
     charset::Charset,
     form::{Full, Reference},
-    identifier::{Identifier, dot_segments::has_dot_segments, guard::bare_is_plain, rfc8141::is_urn},
+    identifier::{
+        Identifier,
+        dot_segments::{has_dot_segments, remove},
+        guard::bare_is_plain,
+        rfc8141::is_urn,
+    },
     layout::{Layout, Parsed, fits, total},
     search::{self, same},
 };
@@ -126,8 +131,31 @@ fn relativize<C: Charset>(base: Parsed<'_>, target: Parsed<'_>) -> (String, Layo
     if has_authority { without_scheme(target) } else { whole(target) }
 }
 
-/// Whether `reference` resolves against `base` to what `target` resolves to.
+/// Whether `reference` merges with the path of `base` to what the path of `target` is without its dot segments. The three
+/// have one scheme and one authority, the path of `base` starts with `/`, and that of `reference` is relative and not
+/// empty.
+///
+/// The paths are written without their dot segments in one buffer, one after the other.
+fn merges_to_target(base: Parsed<'_>, target: Parsed<'_>, reference: Parsed<'_>) -> bool {
+    let path = base.path();
+    let directory = search::rfind(path.as_bytes(), b'/').and_then(|slash| path.get(..=slash)).unwrap_or_default();
+    let mut out = String::with_capacity(total([directory.len(), reference.path().len(), target.path().len()]));
+    remove(directory, &mut out, 0);
+    remove(reference.path(), &mut out, 0);
+    let merged = out.len();
+    remove(target.path(), &mut out, merged);
+    let (merged, expected) = out.as_bytes().split_at(merged);
+    merged == expected
+}
+
+/// Whether `reference`, which has the query and the fragment of `target`, resolves against `base` to what `target`
+/// resolves to.
 fn resolves_to_target<C: Charset>(base: Parsed<'_>, target: Parsed<'_>, reference: Parsed<'_>) -> bool {
+    // Under one authority only the paths can differ, and no path needs a guard.
+    let path = reference.path();
+    if target.layout.has_authority() && !path.is_empty() && !path.starts_with('/') && base.path().starts_with('/') {
+        return merges_to_target(base, target, reference);
+    }
     let base = Identifier::<&str, C, Full>::from_raw(base.text, base.layout);
     let resolved = Identifier::<&str, C, Reference>::from_raw(reference.text, reference.layout).resolve_against(&base);
     // A target with dot segments resolves to something else than its text.
