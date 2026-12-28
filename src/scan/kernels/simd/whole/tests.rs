@@ -1,4 +1,4 @@
-use core::str;
+use core::{iter, str};
 use std::{format, string::String, vec::Vec};
 
 use proptest::{collection, prelude::Strategy, sample::select};
@@ -228,6 +228,83 @@ fn the_scan_agrees_with_the_scanner_on_ip_literals() {
     assert!(!is_ipv6(0b010, 0b1101, 4), "`a:bc`");
 }
 
+/// After an authority, a `//` belongs to the path, where no second authority starts. The scan reads what follows an IP
+/// literal by itself.
+#[test]
+fn a_path_after_an_ip_literal_may_start_with_two_slashes() {
+    for start in ["http://[::1]", "http://[2001:db8::7]:8080", "//[::1]", "a.long+scheme://[::1]:"] {
+        for rest in [
+            "//",
+            "///",
+            "//a",
+            "//a:b",
+            "//a:80",
+            "//a@b",
+            "//:80",
+            "//[::1]",
+            "//[::1]:80",
+            "//a@[::1]",
+            "//%41",
+            "//%4",
+            "//<",
+        ] {
+            for tail in ["", "/a", "/a/path/of/more/than/16/bytes", "?a=b&c=d&e=f&g=h&i=j#a", "#a-fragment-of-many-bytes"] {
+                check(&format!("{start}{rest}{tail}"));
+            }
+        }
+    }
+    let error = runtime::parse::<Unicode, Full>(b"http://[::1]//[::1]/a/path/of/many/bytes").unwrap_err();
+    assert_eq!(error.offset(), 14);
+}
+
+/// Every sequence of up to 5 pieces that a scan reads in a way of its own. Each is also tried with plain bytes before it or
+/// after its second piece, as many as put its middle at the offsets 16, 32 and 64, where the loads of the levels end.
+/// Without optimisation the sequences have up to 4 pieces.
+#[test]
+fn the_scan_agrees_with_the_scanner_on_every_sequence_of_pieces() {
+    const SEQUENCE: [&str; 15] = [
+        "http://",
+        "http:",
+        "//",
+        "/",
+        "[::1]",
+        "[v1.a]",
+        "@",
+        ":80",
+        "?",
+        "#",
+        "%41",
+        "%4",
+        "\u{e9}",
+        "\u{e000}",
+        "abcdefghijklmnopqrst",
+    ];
+    let longest = if cfg!(debug_assertions) { 4 } else { 5 };
+    let mut text = String::new();
+    let mut settled = 0;
+    for count in 1..=longest {
+        for number in 0..SEQUENCE.len().pow(count) {
+            let piece = |place: u32| SEQUENCE[number / SEQUENCE.len().pow(place) % SEQUENCE.len()];
+            let len: usize = (0..count).map(|place| piece(place).len()).sum();
+            for (offset, before) in [(0_usize, 0), (16, 0), (32, 0), (64, 0), (16, 2), (32, 2), (64, 2)] {
+                if before >= count {
+                    continue;
+                }
+                text.clear();
+                for place in 0..count {
+                    if place == before {
+                        text.extend(iter::repeat_n('f', offset.saturating_sub(len / 2)));
+                    }
+                    text.push_str(piece(place));
+                }
+                assert_whole_agrees(&text);
+                settled += usize::from(whole::<true>(text.as_bytes()).layout().is_some());
+            }
+        }
+    }
+    assert!(!runs() || settled > 10_000, "the scan settled only {settled} texts");
+}
+
 /// Pieces of identifiers, with every delimiter, faults, and characters that the scan has to look at twice.
 const PIECES: &[&str] = &[
     "a",
@@ -249,6 +326,8 @@ const PIECES: &[&str] = &[
     "%e4%bd%a0",
     ":80",
     "[::1]",
+    "@[::1]",
+    "[v1.a]",
     "[",
     "]",
     "%",

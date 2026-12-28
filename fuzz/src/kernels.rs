@@ -12,6 +12,38 @@ use iri_rs::fuzzing::{kernels_agree, whole_scan_agrees};
 
 use crate::{calls::FormCalls, parse::assert_const_agrees};
 
+/// The pieces of a text that the whole-text scan reads in a way of its own.
+const PIECES: [&str; 16] = [
+    "http:",
+    "//",
+    "/",
+    "[::1]",
+    "[v1.a]",
+    "@",
+    ":80",
+    "?",
+    "#",
+    "%41",
+    "%4",
+    "\u{e9}",
+    "\u{e000}",
+    "abcdefghijklmnopqrst",
+    "a",
+    ":",
+];
+
+/// The text of the pieces that the low four bits of each byte pick. The high bits say how often the `a` comes, once to 16
+/// times.
+fn sequence(data: &[u8]) -> String {
+    data.iter()
+        .take(64)
+        .filter_map(|&byte| {
+            let piece = PIECES.get(usize::from(byte % 16))?;
+            Some(piece.repeat(if *piece == "a" { usize::from(byte / 16) + 1 } else { 1 }))
+        })
+        .collect()
+}
+
 /// Parses `text` as the production of `C` and `F` with `parse` and `parse_const`, and checks that they agree.
 fn kernels_as<C: Charset, F: FormCalls>(text: &str) {
     assert_const_agrees(text, &Identifier::<&str, C, F>::parse(text));
@@ -34,7 +66,8 @@ fn kernels_as<C: Charset, F: FormCalls>(text: &str) {
 /// as a reference, and for the text without `http:` as a relative reference, each as an IRI and as a URI.
 ///
 /// Each of these texts, and the bytes made UTF-8 alone, also goes to the whole-text scan of every level that the host
-/// supports. A layout that it gives is that of `parse_const` and fits the text, which the accessors rely on.
+/// supports, and so does a text of the pieces that the bytes pick, because random bytes seldom make two IP literals or a
+/// long user info. A layout that the scan gives is that of `parse_const` and fits the text, which the accessors rely on.
 ///
 /// The bytes themselves also go to the private kernels through the hidden `fuzzing` module of iri-rs: the first byte
 /// modulo 8 picks a class, and every kernel the host supports, from every start, returns what the table kernel returns.
@@ -55,6 +88,7 @@ pub fn kernels_any(data: &[u8]) {
     };
     whole_scan_agrees(&text);
     whole_scan_agrees(&body);
+    whole_scan_agrees(&sequence(rest));
     kernels_as::<Unicode, Full>(&text);
     kernels_as::<Unicode, Reference>(&text);
     kernels_as::<Ascii, Full>(&text);
