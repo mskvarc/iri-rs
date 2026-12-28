@@ -2,8 +2,8 @@
 //! operations make.
 //!
 //! NEON on `aarch64` and SSE2 on `x86_64` hold them on every CPU of these targets, so no step needs a detection of the
-//! CPU. Other targets, Miri and `--cfg iri_rs_scalar` hold them in an array, with the same results. The module
-//! `scan::kernels` tells the same builds apart.
+//! CPU. Other targets, Miri and `--cfg iri_rs_scalar` hold them in an array, with the same results, and with
+//! `--cfg iri_rs_miri_simd` Miri takes the registers. The module `scan::kernels` tells the same builds apart.
 
 use crate::{search::short_word, word::word};
 
@@ -16,12 +16,12 @@ macro_rules! cfg_if {
 }
 
 cfg_if! {
-    if #[cfg(all(not(any(miri, iri_rs_scalar)), target_arch = "aarch64", target_feature = "neon", target_endian = "little"))] {
+    if #[cfg(all(not(any(all(miri, not(iri_rs_miri_simd)), iri_rs_scalar)), target_arch = "aarch64", target_feature = "neon", target_endian = "little"))] {
         mod aarch64;
         pub(crate) use crate::lanes::aarch64::Lanes;
     } else {
         cfg_if! {
-            if #[cfg(all(not(any(miri, iri_rs_scalar)), target_arch = "x86_64", target_feature = "sse2"))] {
+            if #[cfg(all(not(any(all(miri, not(iri_rs_miri_simd)), iri_rs_scalar)), target_arch = "x86_64", target_feature = "sse2"))] {
                 mod x86_64;
                 pub(crate) use crate::lanes::x86_64::Lanes;
             } else {

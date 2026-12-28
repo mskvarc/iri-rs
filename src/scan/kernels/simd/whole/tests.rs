@@ -103,6 +103,25 @@ fn the_scan_answers_for_common_texts() {
     }
 }
 
+/// Every load lies inside the text. Each text is a heap block of its own length here, so Miri reports one that does
+/// not. The lengths are those around which the scan takes another way.
+#[test]
+fn the_scan_reads_inside_the_text() {
+    let edges = [1, 3, 4, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 97, 129];
+    let (lengths, step): (Vec<usize>, usize) = if cfg!(miri) { (edges.to_vec(), 2) } else { ((1..=200).collect(), 1) };
+    for len in lengths {
+        for head in ["", "http://a:1", "http://a/", "urn:a:", "http://[::1]/", "a"].into_iter().step_by(step) {
+            for end in ["", "?q", "%41", "#f", "\u{e9}", " ", "\u{ee80}", "%4", "@b"].into_iter().step_by(step) {
+                let Some(filler) = len.checked_sub(head.len() + end.len()) else {
+                    continue;
+                };
+                let text = [head, &"b".repeat(filler), end].concat().into_boxed_str();
+                assert_whole_agrees(&text);
+            }
+        }
+    }
+}
+
 /// Every text of 1 and 2 ASCII bytes, and every one of 3 of the bytes that a reference reads in its own way.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_the_shortest_texts() {

@@ -33,3 +33,33 @@ jobs:
       - run: cargo "+$NIGHTLY" miri test --all-features --lib --locked
         env:
           MIRIFLAGS: -Zmiri-disable-isolation
+
+  # The x86 kernels, which take the place of the portable code under this cfg: the tests that reach their loads and
+  # stores through pointers. The features are those of the target, since Miri has no CPU to ask.
+  kernels:
+    name: cargo miri test (kernels, ${{ matrix.level }})
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - level: ssse3
+            features: +ssse3
+          - level: avx2
+            features: +avx2,+bmi1,+bmi2,+lzcnt,+popcnt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install nightly with Miri
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ matrix.level }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: >-
+          cargo "+$NIGHTLY" miri test --all-features --lib --locked --
+          reads_inside x86_64_kernels_onward lanes:: append::
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+          RUSTFLAGS: --cfg iri_rs_miri_simd -C target-feature=${{ matrix.features }}

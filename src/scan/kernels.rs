@@ -14,8 +14,9 @@
 //!
 //! [`scalar`] holds the byte table and SWAR, which every target has and constant evaluation runs. On little-endian
 //! `aarch64` with NEON and on `x86_64` with SSE2 the run-time scanner takes the SIMD kernels of `simd`. On other
-//! targets, under Miri and with `--cfg iri_rs_scalar` it takes the dispatcher of `portable` over the scalar ones. The
-//! module `lanes` of the operations tells the same builds apart.
+//! targets, under Miri and with `--cfg iri_rs_scalar` it takes the dispatcher of `portable` over the scalar ones. With
+//! `--cfg iri_rs_miri_simd` Miri takes the SIMD kernels of the level that the target features name. The module `lanes` of
+//! the operations tells the same builds apart.
 
 use crate::{error::Component, layout::Layout};
 
@@ -32,7 +33,7 @@ pub(crate) mod scalar;
 // The modules of `simd` rely on this condition and test only the architecture.
 cfg_if! {
     if #[cfg(all(
-        not(any(miri, iri_rs_scalar)),
+        not(any(all(miri, not(iri_rs_miri_simd)), iri_rs_scalar)),
         any(
             all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"),
             all(target_arch = "x86_64", target_feature = "sse2")

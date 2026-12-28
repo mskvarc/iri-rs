@@ -14,7 +14,7 @@ pub(crate) enum Level {
     Sse2 = 1,
     /// SSSE3, for `pshufb`.
     Ssse3 = 2,
-    /// AVX2, BMI1, BMI2, LZCNT and POPCNT, the integer part of x86-64-v3. Every CPU with AVX2 has the others too.
+    /// AVX2, BMI1, BMI2, LZCNT and POPCNT, the integer part of x86-64-v3. Every known CPU with AVX2 has the others too.
     Avx2 = 3,
 }
 
@@ -81,8 +81,8 @@ impl Level {
         }
     }
 
-    /// Whether [`current`](Level::current) is known to be the highest level. On such a CPU too it is not before the
-    /// first call of `current`.
+    /// Whether [`current`](Level::current) is known to be the highest level, which no CPU is before the first call of
+    /// `current`.
     #[cfg(feature = "std")]
     #[inline]
     pub(crate) fn is_known_highest() -> bool {

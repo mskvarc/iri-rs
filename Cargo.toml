@@ -136,7 +136,7 @@ unreachable_pub = "deny"
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 unused_qualifications = "deny"
-unexpected_cfgs = { level = "deny", check-cfg = ["cfg(iri_rs_fuzzing)", "cfg(iri_rs_scalar)", "cfg(docsrs)"] }
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(iri_rs_fuzzing)", "cfg(iri_rs_miri_simd)", "cfg(iri_rs_scalar)", "cfg(docsrs)"] }
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

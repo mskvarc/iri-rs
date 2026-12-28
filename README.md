@@ -273,7 +273,7 @@ The conversions with `http::Uri` go component by component, so a scheme, an auth
 - Resolution is tested against a reference written from the text of RFC 3986. Each operation is compared with iri-rs 4.1.1 on generated input, and acceptance with oxiri, fluent-uri and iri-string. Each intended difference is listed with its reason, and each disagreement with another parser with the clause of the RFC that decides it.
 - The test cases of three other projects check resolution, and those of the web-platform-tests check international domain names, each with the result its suite expects. CI also runs the comparisons on about 2.9 million real URLs and IRIs.
 - No result depends on a feature.
-- The tests run on AArch64, x86_64, i686 and big-endian s390x, and on Linux, macOS and Windows. Miri runs the library tests.
+- The tests run on AArch64, x86_64, i686 and big-endian s390x, and on Linux, macOS and Windows. Miri runs the library tests, and those that reach the pointers of the vector code again on the SSSE3 and AVX2 kernels.
 
 ## Scope
 
