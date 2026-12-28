@@ -54,7 +54,7 @@ const SHIFT: u32 = 0;
 const SHIFT16: u32 = 0;
 
 /// 0 to 15, and then an index that `pshufb` turns into 0.
-const INDEX: [u8; 32] = {
+pub(super) const INDEX: [u8; 32] = {
     let mut table = [0x80; 32];
     let mut at: u8 = 0;
     while at < 16 {
@@ -65,7 +65,7 @@ const INDEX: [u8; 32] = {
 };
 
 /// 16 bytes 0, and then [`FILL`].
-const FILLING: [u8; 32] = {
+pub(super) const FILLING: [u8; 32] = {
     let mut table = [0; 32];
     let mut at = 16;
     while at < 32 {

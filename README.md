@@ -39,7 +39,7 @@ A URI names a resource, such as `https://example.org/a/b?q#f`, and an IRI is a U
 - Each component has its own type, which checks its rule once. You build and edit an identifier from checked components, so those calls return no error.
 - `==` compares the text as written, so you can look up a `HashMap<Iri, _>` with a `&str`. The equivalence of RFC 3986 is a separate method, `equivalent()`, and a normal form has a type of its own.
 - If a text isn't an identifier, the error has the reason and the byte offset.
-- The scanner checks a text in one pass, with NEON on AArch64 and SSE2, SSSE3 or AVX2 on x86-64. On AArch64, and on x86-64 with AVX2 and BMI2, it classifies up to 64 bytes at once and finds the components of most texts with a few bit operations. Other targets get a portable version.
+- The scanner checks a text in one pass, with NEON on AArch64 and SSE2, SSSE3 or AVX2 on x86-64. On AArch64, and on x86-64 with SSSE3 or AVX2, it classifies up to 64 bytes at once and finds the components of most texts with a few bit operations. Other targets get a portable version.
 
 ## Usage
 

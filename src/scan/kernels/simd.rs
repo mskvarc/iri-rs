@@ -15,6 +15,8 @@
 mod aarch64;
 mod beyond;
 mod dispatch;
+#[cfg(target_arch = "x86_64")]
+mod level;
 mod whole;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;

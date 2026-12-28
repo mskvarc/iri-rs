@@ -3,6 +3,7 @@
 //! ASCII that their lead byte settles.
 
 pub(crate) mod whole;
+pub(crate) mod whole_ssse3;
 
 use core::arch::x86_64::{
     __m128i,
@@ -60,7 +61,7 @@ fn load16(bytes: &[u8], at: usize) -> __m128i {
 
 /// The 32 bytes from `at`, from the four safe `u64` words of one checked chunk, which compile to one `vmovdqu`.
 #[inline]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 fn load32(bytes: &[u8], at: usize) -> __m256i {
     let chunk = chunk::<32>(bytes, at);
     _mm256_set_epi64x(
@@ -110,7 +111,7 @@ fn ssse3_stops<const K: u8, const U: bool>(chunk: __m128i) -> u32 {
 /// The 32-bit mask of the bytes of `chunk` that stop a skip over `K` in a run of an IRI (`U`) or of a URI, by nibble
 /// lookup.
 #[inline]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 fn avx2_stops<const K: u8, const U: bool>(chunk: __m256i) -> u32 {
     let tables = &Tables::<K, U>::NIBBLES;
     let (low_lo, low_hi) = (word(&tables.low, 0), word(&tables.low, 8));
@@ -168,7 +169,7 @@ fn ssse3x2_escapes(chunk: (__m128i, __m128i)) -> u32 {
 
 /// The 32-bit mask of the `%` bytes of `chunk` that begin an escape whose two hex digits lie in `chunk`.
 #[inline]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 fn avx2_escapes(chunk: __m256i) -> u32 {
     let percent = _mm256_movemask_epi8(_mm256_cmpeq_epi8(chunk, _mm256_set1_epi8(b'%'.cast_signed()))).cast_unsigned();
     let hex = !avx2_stops::<HEX, false>(chunk);
@@ -295,7 +296,7 @@ pub(crate) fn ssse3_onward<const K: u8, const U: bool>(bytes: &[u8], start: usiz
 /// The AVX2 skip kernel over the class `K`: nibble lookup in 32-byte steps, or in 16-byte steps where the input is
 /// shorter than 32 bytes. The choice follows the length of the input and not of the run, which varies more.
 #[inline]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 pub(crate) fn avx2<const K: u8>(bytes: &[u8], start: usize) -> usize {
     if bytes.len() < 32 {
         steps!(bytes, start, 16, load16, ssse3_stops::<K, false>, ssse3_escapes, true, false, table::<K>)
@@ -307,7 +308,7 @@ pub(crate) fn avx2<const K: u8>(bytes: &[u8], start: usize) -> usize {
 /// The AVX2 kernel onward over the class `K` in a run of an IRI (`U`) or of a URI, in 32-byte steps, or in 16-byte
 /// steps where the input is shorter than 32 bytes.
 #[inline]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 pub(crate) fn avx2_onward<const K: u8, const U: bool>(bytes: &[u8], start: usize) -> usize {
     if bytes.len() < 32 {
         steps!(bytes, start, 16, load16, ssse3_stops::<K, U>, ssse3_escapes, true, true, table_run::<K, U>)

@@ -1,5 +1,8 @@
 #[cfg(target_arch = "x86_64")]
-use crate::scan::kernels::simd::x86_64::{avx2_onward, ssse3_onward};
+use crate::scan::kernels::simd::{
+    level::Level,
+    x86_64::{avx2_onward, ssse3_onward},
+};
 use crate::{
     scan::{
         class::{DIGIT, HEX, PATH, QUERY, REG_NAME, SCHEME, SEGMENT, USER_INFO, is_ucschar},
@@ -17,11 +20,11 @@ fn x86_64_kernels_onward_pass_escapes_and_text_beyond_ascii() {
     escaped[4..7].copy_from_slice(b"%4a");
     let beyond = "/путь".repeat(8);
     for (bytes, start, expected) in [(&escaped[..], 4, 64), (beyond.as_bytes(), 1, beyond.len())] {
-        if std::is_x86_feature_detected!("ssse3") {
+        if Level::detect() >= Level::Ssse3 {
             // SAFETY: SSSE3 was detected just now.
             assert_eq!(unsafe { ssse3_onward::<PATH, true>(bytes, start) }, expected, "SSSE3 on {bytes:?}");
         }
-        if std::is_x86_feature_detected!("avx2") {
+        if Level::detect() >= Level::Avx2 {
             // SAFETY: AVX2 was detected just now.
             assert_eq!(unsafe { avx2_onward::<PATH, true>(bytes, start) }, expected, "AVX2 on {bytes:?}");
         }
@@ -39,7 +42,7 @@ const fn onward_runs() -> bool {
 /// `std`, at run time.
 #[cfg(target_arch = "x86_64")]
 fn onward_runs() -> bool {
-    cfg!(target_feature = "ssse3") || (cfg!(feature = "std") && std::is_x86_feature_detected!("ssse3"))
+    Level::current() >= Level::Ssse3
 }
 
 /// The dispatched kernel onward passes escapes, those that the end of a step cuts too, and stops at the next byte
