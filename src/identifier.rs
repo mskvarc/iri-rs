@@ -16,7 +16,7 @@ use crate::{
     charset::Charset,
     component::{Authority, Fragment, Path, Query, Scheme},
     form::{Form, Full, Reference, Relative},
-    layout::{Layout, Parsed},
+    layout::{Layout, Parsed, start},
 };
 
 mod accepts_suffix;
@@ -216,8 +216,8 @@ impl<S: Deref<Target = str>, C: Charset> Identifier<S, C, Full> {
     #[must_use]
     pub fn scheme(&self) -> Scheme<'_> {
         // A full identifier has a scheme, so its end needs no test. An unchecked one without a scheme ends it at 0, and
-        // the slice to the saturated end before it is empty, as `Scheme::EMPTY` is.
-        Scheme::new(self.as_str().get(..self.layout.scheme_end().saturating_sub(1)).unwrap_or_default())
+        // no text reaches the wrapped end before that, so the slice is empty, as `Scheme::EMPTY` is.
+        Scheme::new(start(self.as_str(), self.layout.scheme_end().wrapping_sub(1)))
     }
 }
 

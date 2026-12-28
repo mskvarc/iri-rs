@@ -2,10 +2,12 @@
 //! with its layout, which every operation reads.
 //!
 //! All slicing of an identifier's text goes through the ranges here. Every boundary is the offset of an ASCII delimiter
-//! or of an end of the text, and the slices are taken with `str::get`, so no layout, even a wrong one, can make an
-//! accessor panic.
+//! or of an end of the text, and each slice is taken after a test of its bounds, by `str::get` or by [`part`] and
+//! [`start`], so no layout, even a wrong one, can make an accessor panic or read outside the text.
 
-use core::{ops::Range, slice::SliceIndex};
+use core::ops::Range;
+#[cfg(any(feature = "alloc", test))]
+use core::slice::SliceIndex;
 
 /// The length of the longest text that a layout describes: what its `u32` offsets reach, or `isize::MAX` bytes, the
 /// length of the longest allocation, where that is less, as on a 32-bit target.
@@ -157,9 +159,8 @@ impl Layout {
     #[inline]
     pub(crate) const fn authority(&self) -> Option<Range<usize>> {
         if self.has_authority() {
-            let start = self.scheme_end() + 2;
-            let end = self.authority_end();
-            Some(if start <= end { start..end } else { end..end })
+            // The saturated ends of an unchecked text past 4 GiB may be out of order, which `part` takes as empty.
+            Some(self.scheme_end() + 2..self.authority_end())
         } else {
             None
         }
@@ -189,6 +190,44 @@ impl Layout {
     }
 }
 
+/// Whether a character of `text` starts at `at`, or the text ends there. `str::is_char_boundary` tests for 0 first, which
+/// costs two instructions for each end of each component and which no component but the first needs.
+#[inline]
+fn is_boundary(text: &str, at: usize) -> bool {
+    match text.as_bytes().get(at) {
+        // The continuation bytes are `0x80` to `0xBF`.
+        Some(byte) => byte.cast_signed() >= -0x40,
+        None => at == text.len(),
+    }
+}
+
+/// The part of `text` at `range`, or the empty string where the range does not fit, as `str::get` tells.
+#[inline]
+pub(crate) fn part(text: &str, range: Range<usize>) -> &str {
+    if range.start > range.end || !is_boundary(text, range.end) || !is_boundary(text, range.start) {
+        return "";
+    }
+    // SAFETY: the start is at most the end, and both lie on boundaries of characters, the end at most at the end of the
+    // text.
+    #[expect(unsafe_code, reason = "the bounds were tested just now, and `str::get` tests them with more instructions")]
+    unsafe {
+        text.get_unchecked(range)
+    }
+}
+
+/// The first `end` bytes of `text`, or the empty string where a character crosses that end or the text is shorter.
+#[inline]
+pub(crate) fn start(text: &str, end: usize) -> &str {
+    if !is_boundary(text, end) {
+        return "";
+    }
+    // SAFETY: the end lies on a boundary of a character, at most at the end of the text.
+    #[expect(unsafe_code, reason = "the bound was tested just now, and `str::get` tests it with more instructions")]
+    unsafe {
+        text.get_unchecked(..end)
+    }
+}
+
 /// The text of an identifier with its layout, apart from its storage, charset and form: what the operations read.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Parsed<'a> {
@@ -201,6 +240,7 @@ pub(crate) struct Parsed<'a> {
 impl<'a> Parsed<'a> {
     /// The part of the text at `range`, or the empty string where the range does not fit, which no layout of this crate
     /// gives.
+    #[cfg(any(feature = "alloc", test))]
     #[inline]
     pub(crate) fn get(self, range: impl SliceIndex<str, Output = str>) -> &'a str {
         self.text.get(range).unwrap_or_default()
@@ -209,32 +249,32 @@ impl<'a> Parsed<'a> {
     /// The scheme, without its `:`.
     #[inline]
     pub(crate) fn scheme(self) -> Option<&'a str> {
-        self.layout.scheme().map(|range| self.get(range))
+        self.layout.scheme().map(|range| start(self.text, range.end))
     }
 
     /// The authority, without its `//`.
     #[inline]
     pub(crate) fn authority(self) -> Option<&'a str> {
-        self.layout.authority().map(|range| self.get(range))
+        self.layout.authority().map(|range| part(self.text, range))
     }
 
     /// The path.
     #[inline]
     pub(crate) fn path(self) -> &'a str {
-        self.get(self.layout.path())
+        part(self.text, self.layout.path())
     }
 
     /// The query, without its `?`.
     #[inline]
     pub(crate) fn query(self) -> Option<&'a str> {
-        self.layout.query().map(|range| self.get(range))
+        self.layout.query().map(|range| part(self.text, range))
     }
 
     /// The fragment, without its `#`. It runs to the end, so its slice needs one boundary test, not two.
     #[inline]
     pub(crate) fn fragment(self) -> Option<&'a str> {
         let hash = self.layout.query_end();
-        (hash < self.text.len()).then(|| self.get(hash + 1..))
+        (hash < self.text.len()).then(|| part(self.text, hash + 1..self.text.len()))
     }
 
     /// The scheme with its `:`, or the empty text.
