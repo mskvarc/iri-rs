@@ -18,6 +18,7 @@ use crate::{
     },
     layout::{Layout, Parsed, check},
     search,
+    stable::is_stable,
 };
 
 mod base;
@@ -53,52 +54,94 @@ impl Directory {
     }
 }
 
+/// The identifier of `out`, whose layout is `layout`. The storages of the base and the reference, `B` and `R`, say whether
+/// the layout is taken as it is, or tested because one of them may give another text on every call.
+///
+/// # Safety
+///
+/// Where `B` and `R` are both stable, `layout` fits `out`, as [`Layout::fits_text`] tells.
+#[inline]
+#[expect(unsafe_code, reason = "a promise of the caller that the accessors rely on")]
+unsafe fn joined<B, R, C: Charset>(out: String, layout: Layout) -> Identifier<String, C, Full> {
+    if !is_stable::<B>() || !is_stable::<R>() {
+        return Identifier::written(out, layout);
+    }
+    check(out.len());
+    debug_assert!(layout.fits_text(&out), "the caller joins a layout that fits");
+    // SAFETY: the caller guarantees that the layout fits the text.
+    unsafe { Identifier::scanned(out, layout) }
+}
+
 /// The resolution of `reference` against `base`, whose directory `directory` gives, in the empty buffer that `buffer`
 /// gives for a length.
 ///
-/// The result is a prefix of the base and then the reference, which is written as it is while the copy watches for dot
-/// segments. Where it saw one, [`without_dots`] removes them from what is written. A reference without a path, as a
-/// fragment is, keeps the path of the base as it is.
+/// A fragment, the most common reference inside of a page, is settled here, and the rest stays out of line, so that a
+/// fragment does not pay for the registers and the stack that the rest takes.
 #[inline]
-fn resolve<C: Charset>(
-    base: Parsed<'_>,
-    reference: Parsed<'_>,
+#[expect(unsafe_code, reason = "the layout of the base fits the text that starts with its own")]
+fn resolve<B: Deref<Target = str>, R: Deref<Target = str>, C: Charset, F: Form>(
+    base: &Identifier<B, C, Full>,
+    reference: &Identifier<R, C, F>,
     directory: impl FnOnce() -> Directory,
     buffer: impl FnOnce(usize) -> Writer,
 ) -> Identifier<String, C, Full> {
-    let layout = reference.layout;
-    let text = reference.text;
+    if reference.layout.query_end() > 0 {
+        return resolve_components(base, reference, directory, buffer);
+    }
+    let (base, text) = (base.parsed(), reference.as_str());
+    let head = base.get(..base.layout.query_end());
+    let mut out = buffer(head.len() + text.len());
+    out.append::<false>(head);
+    out.append::<false>(text);
+    // SAFETY: over a stable storage the layout of the base fits its text. The result keeps that text up to the last end of
+    // the layout, and a character or nothing follows it.
+    unsafe { joined::<B, R, C>(out.finish(), base.layout) }
+}
+
+/// The resolution of a `reference` that has more than a fragment, as [`resolve`] gives it.
+///
+/// The result is a prefix of the base and then the reference, which is written as it is while the copy watches for dot
+/// segments. Where it saw one, [`without_dots`] removes them from what is written.
+#[inline(never)]
+#[expect(unsafe_code, reason = "a layout made of the ends of two that fit their texts")]
+fn resolve_components<B: Deref<Target = str>, R: Deref<Target = str>, C: Charset, F: Form>(
+    base: &Identifier<B, C, Full>,
+    reference: &Identifier<R, C, F>,
+    directory: impl FnOnce() -> Directory,
+    buffer: impl FnOnce(usize) -> Writer,
+) -> Identifier<String, C, Full> {
+    let (from, to) = (base.parsed(), reference.parsed());
+    let Parsed { text, layout } = to;
     if layout.path_end() == 0 {
-        let kept = if layout.query_end() > 0 {
-            base.layout.path_end()
-        } else {
-            base.layout.query_end()
-        };
-        let head = base.get(..kept);
+        let head = from.get(..from.layout.path_end());
         let mut out = buffer(head.len() + text.len());
         out.append::<false>(head);
         out.append::<false>(text);
-        return Identifier::written(out.finish(), base.layout.followed_by(layout, head.len()));
+        // SAFETY: over stable storages both layouts fit their texts. The text is the base up to an end of its layout and
+        // then the reference. Each end is one of the base before that place, or one of the reference moved behind it, so
+        // it keeps its order and the characters around it.
+        return unsafe { joined::<B, R, C>(out.finish(), from.layout.followed_by(layout, head.len())) };
     }
     let kept = if layout.has_scheme() {
         0
     } else if layout.has_authority() {
-        base.layout.scheme_end()
+        from.layout.scheme_end()
     } else if text.starts_with('/') {
-        base.layout.authority_end()
+        from.layout.authority_end()
     } else {
         return merge(base, reference, directory(), buffer);
     };
-    let head = base.get(..kept);
+    let head = from.get(..kept);
     let mut out = buffer(head.len() + text.len());
     out.append::<false>(head);
     let watched = out.append::<true>(text);
-    let written = base.layout.followed_by(layout, head.len());
+    let written = from.layout.followed_by(layout, head.len());
     // A path after a scheme alone can start with a dot segment, which has no `/` before it.
     if watched || text.as_bytes().get(layout.authority_end()) == Some(&b'.') {
-        return without_dots(reference, out.finish(), written, reference.path());
+        return without_dots(to, out.finish(), written, to.path());
     }
-    Identifier::written(out.finish(), written)
+    // SAFETY: as above, with the base up to the end of its scheme or its authority, or with none of it.
+    unsafe { joined::<B, R, C>(out.finish(), written) }
 }
 
 /// The identifier of `out`, whose layout is `written`, once the dot segments of `path` are gone. `path` is the end of
@@ -148,7 +191,14 @@ fn guarded<C: Charset>(mut out: String, written: Layout) -> Identifier<String, C
 ///
 /// It stays out of line, so that the other references, which need less, do not save the registers it takes.
 #[inline(never)]
-fn merge<C: Charset>(base: Parsed<'_>, reference: Parsed<'_>, directory: Directory, buffer: impl FnOnce(usize) -> Writer) -> Identifier<String, C, Full> {
+#[expect(unsafe_code, reason = "a layout made of the ends of two that fit their texts")]
+fn merge<B: Deref<Target = str>, R: Deref<Target = str>, C: Charset, F: Form>(
+    base: &Identifier<B, C, Full>,
+    reference: &Identifier<R, C, F>,
+    directory: Directory,
+    buffer: impl FnOnce(usize) -> Writer,
+) -> Identifier<String, C, Full> {
+    let (base, reference) = (base.parsed(), reference.parsed());
     let authority_end = base.layout.authority_end();
     let mut head = base.get(..directory.end);
     let mut slash = directory.implied;
@@ -191,7 +241,14 @@ fn merge<C: Charset>(base: Parsed<'_>, reference: Parsed<'_>, directory: Directo
         let path = reference.path();
         return without_dots(reference, out, written, path.get(reference.text.len() - tail.len()..).unwrap_or_default());
     }
-    Identifier::written(out, written)
+    if head.len() < authority_end {
+        // A directory that is not the one of this base, which no caller gives.
+        return Identifier::written(out, written);
+    }
+    // SAFETY: over stable storages both layouts fit their texts. The text is a prefix of the base that holds its scheme and
+    // its authority, a `/` or nothing, and a suffix of the reference that starts in its path. The first two ends are those
+    // of the base, and the last two those of the reference moved with its suffix, so each keeps the characters around it.
+    unsafe { joined::<B, R, C>(out, written) }
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -231,8 +288,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// When the result would be longer than 4 GiB, which `parse` rejects.
     #[must_use]
     pub fn resolve_against<B: Deref<Target = str>>(&self, base: &Identifier<B, C, Full>) -> Identifier<String, C, Full> {
-        let base = base.parsed();
-        resolve(base, self.parsed(), || Directory::of(base), Writer::with_room)
+        resolve(base, self, || Directory::of(base.parsed()), Writer::with_room)
     }
 
     /// [`resolve_against`](Identifier::resolve_against) into `buffer`, which is cleared and reused.
@@ -254,8 +310,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// When the result would be longer than 4 GiB, which `parse` rejects.
     #[must_use]
     pub fn resolve_against_into<B: Deref<Target = str>>(&self, base: &Identifier<B, C, Full>, buffer: String) -> Identifier<String, C, Full> {
-        let base = base.parsed();
-        resolve(base, self.parsed(), || Directory::of(base), |room| Writer::reusing(buffer, room))
+        resolve(base, self, || Directory::of(base.parsed()), |room| Writer::reusing(buffer, room))
     }
 }
 

@@ -19,8 +19,6 @@ use pct::rfc3987;
 use urn_rs::Urn;
 
 use crate::{
-    charset::Unicode,
-    form::Reference,
     identifier::{
         normalize::{Steps, normal, percent::uppercase_escapes},
         rfc8141::has_urn_scheme,
@@ -105,7 +103,8 @@ fn same_form(a: Parsed<'_>, b: Parsed<'_>) -> bool {
     if let (Ok(a), Ok(b)) = (Urn::parse(a.text), Urn::parse(b.text)) {
         return a.equivalent(&b) && (components(&a) == components(&b) || a.normalized() == b.normalized());
     }
-    normal::<Unicode, Reference>(a, Steps::Syntax) == normal::<Unicode, Reference>(b, Steps::Syntax)
+    let form = |parsed: Parsed<'_>| normal(parsed, Steps::Syntax).map(|(text, _)| text);
+    form(a).as_deref().unwrap_or(a.text) == form(b).as_deref().unwrap_or(b.text)
 }
 
 #[cfg(test)]

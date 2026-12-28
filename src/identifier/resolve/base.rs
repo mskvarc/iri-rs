@@ -63,7 +63,7 @@ impl<S: Deref<Target = str>, C: Charset> Base<S, C> {
     /// When the result would be longer than 4 GiB, which `parse` rejects.
     #[must_use]
     pub fn resolve<R: Deref<Target = str>, F: Form>(&self, reference: &Identifier<R, C, F>) -> Identifier<String, C, Full> {
-        resolve(self.identifier.parsed(), reference.parsed(), || self.directory, Writer::with_room)
+        resolve(&self.identifier, reference, || self.directory, Writer::with_room)
     }
 
     /// Resolves `reference` against this base into `buffer`, which is cleared and reused, as
@@ -74,12 +74,7 @@ impl<S: Deref<Target = str>, C: Charset> Base<S, C> {
     /// When the result would be longer than 4 GiB, which `parse` rejects.
     #[must_use]
     pub fn resolve_into<R: Deref<Target = str>, F: Form>(&self, reference: &Identifier<R, C, F>, buffer: String) -> Identifier<String, C, Full> {
-        resolve(
-            self.identifier.parsed(),
-            reference.parsed(),
-            || self.directory,
-            |room| Writer::reusing(buffer, room),
-        )
+        resolve(&self.identifier, reference, || self.directory, |room| Writer::reusing(buffer, room))
     }
 }
 

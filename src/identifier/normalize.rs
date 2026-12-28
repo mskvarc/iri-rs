@@ -50,7 +50,7 @@ use crate::{
             sealed::Steps,
         },
     },
-    layout::Parsed,
+    layout::{Layout, Parsed},
 };
 
 /// Keeps [`Rung`] closed to this crate: the trait that seals it, and [`Steps`], which that trait names.
@@ -277,38 +277,41 @@ impl<T: fmt::Debug, N> fmt::Debug for Normalized<T, N> {
     }
 }
 
-/// The normal form of `parsed` on the rung of `steps`, borrowing its text when it is already normal.
+/// The normal form of `parsed` on the rung of `steps` with its layout, or `None` where the text is already normal.
 ///
 /// A URN takes the form of the rung that urn-rs gives. The steps of RFC 3986 can make a URN of a `urn` text that RFC
 /// 8141 refused, as `urn:A%2Db:c` becomes `urn:A-b:c`, so their result takes that form too. Otherwise the normal form
 /// of a normal form could be another text.
-fn normal<C: Charset, F: Form>(parsed: Parsed<'_>, steps: Steps) -> Identifier<Cow<'_, str>, C, F> {
+fn normal(parsed: Parsed<'_>, steps: Steps) -> Option<(String, Layout)> {
     let Parsed { text, layout } = parsed;
     if let Some(form) = urn::form(parsed, steps) {
-        return Identifier::from_raw(form, layout);
+        return match form {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(form) => Some((form, layout)),
+        };
     }
     let seen = glance(text, layout.authority_end());
     if is_plainly_normal(parsed, steps, seen) {
-        return Identifier::from_raw(Cow::Borrowed(text), layout);
+        return None;
     }
-    if let Some((out, layout)) = write_plain(parsed, steps, seen) {
-        return Identifier::written(Cow::Owned(out), layout);
+    if let Some(written) = write_plain(parsed, steps, seen) {
+        return Some(written);
     }
     let pieces = Pieces::of(parsed, steps);
     if pieces.is_unchanged() {
-        return Identifier::from_raw(Cow::Borrowed(text), layout);
+        return None;
     }
     let mut out = String::with_capacity(text.len());
     let layout = pieces.write(&mut out);
     if out == text {
         // A path that keeps dot segments, such as `../a` and `./a:b`, is told normal only once it is written.
-        return Identifier::from_raw(Cow::Borrowed(text), layout);
+        return None;
     }
     let urn = match urn::form(Parsed { text: &out, layout }, steps) {
         Some(Cow::Owned(form)) => Some(form),
         Some(Cow::Borrowed(_)) | None => None,
     };
-    Identifier::written(Cow::Owned(urn.unwrap_or(out)), layout)
+    Some((urn.unwrap_or(out), layout))
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -349,7 +352,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
     #[must_use]
     pub fn normalized(&self) -> Normalized<Identifier<Cow<'_, str>, C, F>, SyntaxBased> {
-        Normalized::new(normal::<C, F>(self.parsed(), Steps::Syntax))
+        Normalized::new(self.to_normal(Steps::Syntax))
     }
 
     /// The scheme-based normal form of RFC 3986 section 6.2.3: [`normalized`](Identifier::normalized) with an empty
@@ -384,7 +387,15 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
     #[must_use]
     pub fn normalized_for_scheme(&self) -> Normalized<Identifier<Cow<'_, str>, C, F>, SchemeBased> {
-        Normalized::new(normal::<C, F>(self.parsed(), Steps::Scheme))
+        Normalized::new(self.to_normal(Steps::Scheme))
+    }
+
+    /// The normal form of `steps`, borrowing the text when nothing changes.
+    fn to_normal(&self, steps: Steps) -> Identifier<Cow<'_, str>, C, F> {
+        match normal(self.parsed(), steps) {
+            Some((text, layout)) => Identifier::written(Cow::Owned(text), layout),
+            None => Identifier::carried::<S>(Cow::Borrowed(self.as_str()), self.layout),
+        }
     }
 }
 
@@ -467,12 +478,8 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
 
     /// The normal form of `steps`, in the identifier's own buffer when nothing changes.
     fn into_normal(self, steps: Steps) -> Identifier<String, C, F> {
-        let changed = match normal::<C, F>(self.parsed(), steps).into_raw() {
-            (Cow::Borrowed(_), _) => None,
-            (Cow::Owned(text), layout) => Some((text, layout)),
-        };
-        match changed {
-            Some((text, layout)) => Identifier::from_raw(text, layout),
+        match normal(self.parsed(), steps) {
+            Some((text, layout)) => Identifier::written(text, layout),
             None => self,
         }
     }
@@ -487,7 +494,10 @@ pub(crate) fn into_rung<C: Charset, F: Form, N: Rung>(identifier: Identifier<Str
 /// Normalises a borrowed identifier into the rung `N`, borrowing its text when the text is already in normal form.
 pub(crate) fn to_rung<C: Charset, F: Form, N: Rung>(identifier: Identifier<&str, C, F>) -> Normalized<Identifier<Cow<'_, str>, C, F>, N> {
     let (text, layout) = identifier.into_raw();
-    Normalized::new(normal(Parsed { text, layout }, <N as sealed::Sealed>::STEPS))
+    Normalized::new(match normal(Parsed { text, layout }, <N as sealed::Sealed>::STEPS) {
+        Some((text, layout)) => Identifier::written(Cow::Owned(text), layout),
+        None => Identifier::carried::<&str>(Cow::Borrowed(text), layout),
+    })
 }
 
 #[cfg(test)]

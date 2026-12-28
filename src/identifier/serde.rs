@@ -146,8 +146,8 @@ impl<'de: 'a, 'a, C: Charset, F: Form, N: Rung> Deserialize<'de> for Normalized<
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Normalized<Identifier<Cow<'a, str>, C, F>, N>, D::Error> {
         let (text, layout) = Identifier::<Cow<'a, str>, C, F>::deserialize(deserializer)?.into_raw();
         Ok(match text {
-            Cow::Borrowed(text) => to_rung(Identifier::from_raw(text, layout)),
-            Cow::Owned(text) => into_rung(Identifier::from_raw(text, layout)).into_storage(),
+            Cow::Borrowed(text) => to_rung(Identifier::carried::<Cow<'a, str>>(text, layout)),
+            Cow::Owned(text) => into_rung(Identifier::carried::<Cow<'a, str>>(text, layout)).into_storage(),
         })
     }
 }

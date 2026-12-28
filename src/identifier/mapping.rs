@@ -71,7 +71,7 @@ impl<S: Deref<Target = str>, F: Form> Identifier<S, Unicode, F> {
     pub fn to_uri(&self) -> Identifier<Cow<'_, str>, Ascii, F> {
         let text = self.as_str();
         if search::is_ascii(text) {
-            return Identifier::from_raw(Cow::Borrowed(text), self.layout);
+            return Identifier::carried::<S>(Cow::Borrowed(text), self.layout);
         }
         Identifier::written(Cow::Owned(rfc3987::to_uri(text).into_owned()), mapped_layout(self.parsed()))
     }
@@ -111,7 +111,7 @@ impl<S: Deref<Target = str>, F: Form> Identifier<S, Ascii, F> {
         let parsed = self.parsed();
         let Parsed { text, layout } = parsed;
         if !search::contains(text.as_bytes(), b'%') {
-            return Identifier::from_raw(Cow::Borrowed(text), layout);
+            return Identifier::carried::<S>(Cow::Borrowed(text), layout);
         }
         let authority = component_to_iri(parsed.authority_part(), rfc3987::to_iri_beyond_ascii);
         let path = component_to_iri(parsed.path(), rfc3987::to_iri_beyond_ascii);
@@ -123,7 +123,7 @@ impl<S: Deref<Target = str>, F: Form> Identifier<S, Ascii, F> {
             && query.as_ref().is_none_or(|query| matches!(query, Cow::Borrowed(_)))
             && fragment.as_ref().is_none_or(|fragment| matches!(fragment, Cow::Borrowed(_)));
         if unchanged {
-            return Identifier::from_raw(Cow::Borrowed(text), layout);
+            return Identifier::carried::<S>(Cow::Borrowed(text), layout);
         }
         let mut out = String::with_capacity(text.len());
         out.push_str(parsed.scheme_part());

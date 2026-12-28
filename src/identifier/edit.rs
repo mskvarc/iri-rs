@@ -132,7 +132,10 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
         if splice(text, layout, start..old.path_end(), guard, path.as_str()) {
             let path_end = start + guard.len() + path.as_str().len();
             let query_end = path_end + old.query_end().saturating_sub(old.path_end());
-            *layout = Layout::new(old.scheme_end(), start, path_end, query_end).fitted_to(text);
+            // The old layout fits the old text. What comes before the path and what comes after it keep their characters,
+            // and the last two ends moved with the latter, so the new layout fits too.
+            *layout = Layout::new(old.scheme_end(), start, path_end, query_end);
+            debug_assert!(layout.fits_text(text), "a new path keeps the ends around it");
         } else {
             let composed = Identifier::compose(Parts { path, ..self.parts() });
             *self = composed;
@@ -164,7 +167,10 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
         };
         if written {
             let query_end = start + query.map_or(0, |query| query.as_str().len() + 1);
-            *layout = Layout::new(old.scheme_end(), old.authority_end(), start, query_end).fitted_to(text);
+            // The old layout fits the old text. The text up to the path's end is the same, a `?` follows it where there
+            // is a query, and the query ends where the fragment or the text does, so the new layout fits too.
+            *layout = Layout::new(old.scheme_end(), old.authority_end(), start, query_end);
+            debug_assert!(layout.fits_text(text), "a new query keeps the ends before it");
         } else {
             let composed = Identifier::compose(Parts { query, ..self.parts() });
             *self = composed;
@@ -193,7 +199,9 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
             None => splice(text, layout, removed, "", ""),
         };
         if written {
-            *layout = old.fitted_to(text);
+            // The old layout fits the old text, whose part up to the last end stays, and a `#` or nothing follows it.
+            *layout = old;
+            debug_assert!(layout.fits_text(text), "a new fragment keeps the ends before it");
         } else {
             let composed = Identifier::compose(Parts { fragment, ..self.parts() });
             *self = composed;

@@ -10,6 +10,7 @@ use crate::{
     identifier::{Identifier, production},
     layout::fits,
     scan::runtime,
+    stable::is_stable,
 };
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -54,6 +55,11 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
             runtime::parse::<C, F>(joined.as_bytes())
         };
         match scanned {
+            // SAFETY: over a stable storage the layout of the first text fits it. `resume` keeps the ends that lie in it
+            // and puts each other one before a `?` or a `#` that it saw or at the end of the text. The layout of a scan
+            // of the whole text fits it.
+            #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
+            Ok(layout) if is_stable::<S>() => Ok(unsafe { Identifier::scanned(joined, layout) }),
             Ok(layout) => Ok(Identifier::from_raw(joined, layout)),
             Err(error) => Err(ParseError::new(joined, production::<C, F>(), error)),
         }
