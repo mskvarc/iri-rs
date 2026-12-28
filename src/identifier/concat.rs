@@ -65,3 +65,6 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
