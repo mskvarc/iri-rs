@@ -486,6 +486,25 @@ fn into_normalized_reuses_the_buffer() {
 }
 
 #[test]
+fn a_borrowed_text_outlives_its_identifier() {
+    let text = String::from("http://a/b");
+    let normal = |text| {
+        Identifier::<&str, Unicode, Full>::parse(text)
+            .unwrap()
+            .into_normalized_cow()
+            .into_inner()
+            .into_inner()
+    };
+    let lent: Cow<'_, str> = normal(text.as_str());
+    assert!(matches!(lent, Cow::Borrowed(lent) if ptr::eq(lent, text.as_str())));
+    assert_eq!(normal("HTTP://A/%7eb"), "http://a/~b");
+    let scheme = Identifier::<&str, Unicode, Full>::parse("http://a:80")
+        .unwrap()
+        .into_normalized_for_scheme_cow();
+    assert_eq!(scheme.as_str(), "http://a/");
+}
+
+#[test]
 fn normalized_equality_is_equivalence() {
     for a in corpus() {
         for b in corpus() {

@@ -388,6 +388,59 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     }
 }
 
+impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
+    /// [`normalized`](Identifier::normalized) over the borrowed text itself, so the normal form of a text that is
+    /// already normal borrows the text for as long as it lives, rather than the identifier.
+    ///
+    /// ```
+    /// use std::borrow::Cow;
+    ///
+    /// use iri_rs::{Iri, error::SyntaxError};
+    ///
+    /// fn normal(text: &str) -> Result<Cow<'_, str>, SyntaxError> {
+    ///     Ok(Iri::parse(text)?
+    ///         .into_normalized_cow()
+    ///         .into_inner()
+    ///         .into_inner())
+    /// }
+    /// assert!(matches!(
+    ///     normal("http://a/b"),
+    ///     Ok(Cow::Borrowed("http://a/b"))
+    /// ));
+    /// assert_eq!(normal("HTTP://A/%7eb").unwrap(), "http://a/~b");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
+    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    #[must_use]
+    pub fn into_normalized_cow(self) -> Normalized<Identifier<Cow<'a, str>, C, F>, SyntaxBased> {
+        to_rung(self)
+    }
+
+    /// [`normalized_for_scheme`](Identifier::normalized_for_scheme) over the borrowed text itself, so the normal form
+    /// of a text that is already normal borrows the text for as long as it lives, rather than the identifier.
+    ///
+    /// ```
+    /// use iri_rs::Iri;
+    ///
+    /// let normal = Iri::parse("http://a:80")
+    ///     .unwrap()
+    ///     .into_normalized_for_scheme_cow();
+    /// assert_eq!(normal.as_str(), "http://a/");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
+    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    #[must_use]
+    pub fn into_normalized_for_scheme_cow(self) -> Normalized<Identifier<Cow<'a, str>, C, F>, SchemeBased> {
+        to_rung(self)
+    }
+}
+
 impl<C: Charset, F: Form> Identifier<String, C, F> {
     /// [`normalized`](Identifier::normalized) over the identifier's own buffer, which is kept when nothing changes.
     ///
@@ -431,9 +484,7 @@ pub(crate) fn into_rung<C: Charset, F: Form, N: Rung>(identifier: Identifier<Str
     Normalized::new(identifier.into_normal(<N as sealed::Sealed>::STEPS))
 }
 
-/// Normalises a borrowed identifier into the rung `N`, as deserialisation does, borrowing its text when the text is
-/// already in normal form.
-#[cfg(feature = "serde")]
+/// Normalises a borrowed identifier into the rung `N`, borrowing its text when the text is already in normal form.
 pub(crate) fn to_rung<C: Charset, F: Form, N: Rung>(identifier: Identifier<&str, C, F>) -> Normalized<Identifier<Cow<'_, str>, C, F>, N> {
     let (text, layout) = identifier.into_raw();
     Normalized::new(normal(Parsed { text, layout }, <N as sealed::Sealed>::STEPS))
