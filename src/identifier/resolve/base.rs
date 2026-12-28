@@ -14,8 +14,8 @@ use crate::{
 };
 
 /// A full identifier prepared as the base of many resolutions. It finds once the directory of its path that a merge
-/// keeps and whether that directory has dot segments, which [`Identifier::resolve_against`] finds on every call, so a
-/// document whose references share one base resolves them faster. Its results are those of `resolve_against`.
+/// keeps, which [`Identifier::resolve_against`] finds on every call that merges, so a document whose references share
+/// one base resolves them faster. Its results are those of `resolve_against`.
 ///
 /// ```
 /// use iri_rs::{Iri, IriRef, resolve::Base};
