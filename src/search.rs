@@ -1,5 +1,6 @@
-//! Byte searches over the short texts of identifiers: eight bytes per step on a `u64`, with `memchr` from 64 bytes up
-//! where `alloc` brings it in.
+//! Byte searches and comparisons over the short texts of identifiers: eight bytes per step on a `u64`, or 16 per step
+//! on `Lanes`. Where `alloc` brings in `memchr`, `find` calls it from 64 bytes up, and `rfind` calls `memrchr` for what
+//! lies before the last 32 bytes.
 //!
 //! The components an operation searches are mostly shorter than 64 bytes. There the call and setup of `memchr`, and the
 //! alignment steps of the `memchr` behind `str::find`, cost more than the scan itself. A word test finds every match in

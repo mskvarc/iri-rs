@@ -13,7 +13,8 @@ use crate::{
 /// A property of one identifier.
 type Check = fn(&str) -> Result<(), Mismatch>;
 
-/// The properties of one identifier, with their names. Resolution is left out, because it is compared on pairs that belong together.
+/// The properties of one identifier, with their names. Resolution is left out, because it is compared on pairs that
+/// belong together.
 const PROPERTIES: [(&str, Check); 5] = [
     (properties::ACCEPTANCE, properties::acceptance),
     (properties::COMPONENTS, properties::components),

@@ -1,9 +1,9 @@
 //! The normal form of an identifier, component by component: each piece borrows the text where it needs no change.
 //!
 //! [`is_plainly_normal`] tells most texts that are already normal without building pieces, and [`write_plain`] writes
-//! the normal form of most others straight into a buffer. [`Pieces::of`] gives the
-//! pieces of one rung, [`Pieces::is_unchanged`] says whether they spell the text as written, and [`Pieces::write`]
-//! writes them out with their layout. The comparison of `equivalent()` removes dot segments through [`remove_dots`].
+//! the normal form of most others straight into a buffer. [`Pieces::of`] gives the pieces of one rung,
+//! [`Pieces::is_unchanged`] says whether they spell the text as written, and [`Pieces::write`] writes them out with
+//! their layout. The comparison of `equivalent()` removes dot segments through [`remove_dots`].
 
 use alloc::{borrow::Cow, string::String};
 

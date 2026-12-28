@@ -1,9 +1,9 @@
 //! Appends a text to a `String`, and tells in the same pass whether the text may hold a dot segment.
 //!
 //! The operations that join texts write mostly pieces shorter than 64 bytes. There the call of `memcpy` costs more than
-//! the copy, and a search for the dots is a second pass over the same bytes. [`Writer`] and [`append`] copy such a piece
-//! in place, 16 bytes per step, and the last step overlaps the one before it. A [`Writer`] has room for the whole text
-//! from the start. The functions that append to a `String` reserve what they write.
+//! the copy, and a search for the dots is a second pass over the same bytes. [`Writer`] and [`append`] copy such a
+//! piece in place, 16 bytes per step, and the last step overlaps the one before it. A [`Writer`] has room for the whole
+//! text from the start. The functions that append to a `String` reserve what they write.
 #![expect(unsafe_code, reason = "writes into the spare capacity of a `String`, at offsets checked against the length")]
 
 use alloc::{string::String, vec::Vec};

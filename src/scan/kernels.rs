@@ -7,15 +7,15 @@
 //!   IRI. It passes each escape whose `%` and digits lie in one of its steps, and in an IRI each byte beyond ASCII that
 //!   its lead byte settles. It returns its start where it cannot run. Otherwise it returns an index where the scanner
 //!   goes on: a byte that ends the run, or a `%` or a byte from `0x80` up, which the scanner settles.
-//! - `whole` takes a whole text, with a parameter, `U`, for an IRI. It returns the [`Ends`] of the components or the first
-//!   fault, both as the scanner finds them, or leaves the text to the scanner.
+//! - `whole` takes a whole text, with a parameter, `U`, for an IRI. It returns the [`Ends`] of the components or the
+//!   first fault, both as the scanner finds them, or leaves the text to the scanner.
 //! - `assert_agree` checks every kernel that the CPU has against the table, for the tests and the fuzz targets, and
 //!   `assert_whole_agrees` checks `whole` against the scanner.
 //!
 //! [`scalar`] holds the byte table and SWAR, which every target has and constant evaluation runs. On little-endian
 //! `aarch64` with NEON and on `x86_64` with SSE2 the run-time scanner takes the SIMD kernels of `simd`. On other
-//! targets, under Miri and with `--cfg iri_rs_scalar` it takes the dispatcher of `portable` over the scalar ones. No
-//! other module tells these builds apart.
+//! targets, under Miri and with `--cfg iri_rs_scalar` it takes the dispatcher of `portable` over the scalar ones. The
+//! module `lanes` of the operations tells the same builds apart.
 
 use crate::{error::Component, layout::Layout};
 

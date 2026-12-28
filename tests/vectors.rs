@@ -65,7 +65,8 @@ fn references_resolve_as_other_projects_expect() {
     assert_none(&failures);
 }
 
-/// Each project relativises in its own way, so its reference is only checked to resolve to the target, by the test above.
+/// Each project relativises in its own way, so its reference is only checked to resolve to the target, by the test
+/// above.
 #[test]
 fn targets_relativise_to_references_that_resolve_back() {
     let mut failures = Vec::new();

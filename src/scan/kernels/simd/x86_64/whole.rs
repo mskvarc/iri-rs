@@ -197,8 +197,8 @@ fn lookup(text: Half, low: Half, tables: &Nibbles) -> Half {
     )
 }
 
-/// The classes of 32 bytes in `tables`. A byte beyond ASCII has the class 0, because `pshufb` gives 0 where bit 7 of the
-/// index is set, so the text itself serves as the index of the low nibbles.
+/// The classes of 32 bytes in `tables`. A byte beyond ASCII has the class 0, because `pshufb` gives 0 where bit 7 of
+/// the index is set, so the text itself serves as the index of the low nibbles.
 #[inline]
 #[target_feature(enable = "avx2")]
 fn classify(text: Half, tables: &Nibbles) -> Half {

@@ -4,8 +4,8 @@
 //! The scanner body is written once, in `scanner`, and instantiated twice. [`constant`] is made of `const fn`s whose
 //! class skips are the table and SWAR kernels; it serves `parse_const` and the literal macros. [`runtime`] sends its
 //! class skips to the [`kernels`] of the target; it serves `parse`, `parse_unchecked`, the components' `parse` and
-//! every operation that checks a text. A whole text goes to the kernel `whole` first, which finds the components of most
-//! texts without the scanner. Both return the same [`Layout`] or the same
+//! every operation that checks a text. A whole text goes to the kernel `whole` first, which finds the components of
+//! most texts without the scanner. Both return the same [`Layout`] or the same
 //! [`SyntaxError`](crate::error::SyntaxError) on every input.
 //!
 //! The scanner works in this order, and the first failure decides the error. A text longer than `u32::MAX` bytes is
@@ -82,8 +82,9 @@ enum Stop {
 }
 
 /// The layout a valid text would have, found at its delimiters with no check. Every boundary is the offset of an ASCII
-/// delimiter or of an end of the text, or saturated in a text past 4 GiB, and [`Parsed`](crate::layout::Parsed) slices
-/// with `str::get`, so none can make an accessor panic.
+/// delimiter or of an end of the text, or saturated in a text past 4 GiB. No accessor trusts it as it is: over a string
+/// type of the standard library the identifier tests the layout against the text once, and over any other storage each
+/// slice is tested, so none can make an accessor panic.
 #[inline]
 pub(crate) const fn unchecked<F: Form>(bytes: &[u8]) -> Layout {
     let colon = find(bytes, 0, Stop::Scheme);
@@ -240,8 +241,8 @@ pub(crate) mod runtime {
 
     scanner!([] runtime, onward);
 
-    /// [`scan_bytes`] in the checked mode, for a whole text. The kernel [`whole`] settles most texts at once, and the scanner
-    /// takes those that it leaves.
+    /// [`scan_bytes`] in the checked mode, for a whole text. The kernel [`whole`] settles most texts at once, and the
+    /// scanner takes those that it leaves.
     #[inline]
     pub(crate) fn parse<C: Charset, F: Form>(bytes: &[u8]) -> Result<Layout, SyntaxError> {
         let ends = if !matches!(bytes.len(), 1..=Ends::LONGEST) {
@@ -281,8 +282,8 @@ pub(crate) mod runtime {
     }
 
     /// [`parse`] of a text for which the kernel `whole` gave `ends` and no layout that `F` takes: the error of a known
-    /// fault, or what the scanner finds. The scanner has a call of its own, because its many registers would be saved for
-    /// every fault.
+    /// fault, or what the scanner finds. The scanner has a call of its own, because its many registers would be saved
+    /// for every fault.
     #[inline(never)]
     fn left<C: Charset, F: Form>(bytes: &[u8], ends: Ends) -> Result<Layout, SyntaxError> {
         let Some((_, at, component)) = ends.fault().filter(|fault| follows::<F>(fault.0)) else {

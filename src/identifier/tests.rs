@@ -483,8 +483,8 @@ proptest::proptest! {
     }
 }
 
-/// The layout that `parse_unchecked` finds fits any text, over every string of up to 5 of these characters: each delimiter,
-/// a letter, and a character of each length.
+/// The layout that `parse_unchecked` finds fits any text, over every string of up to 5 of these characters: each
+/// delimiter, a letter, and a character of each length.
 #[test]
 fn an_unchecked_layout_fits_every_text() {
     const CHARACTERS: [char; 8] = [':', '/', '?', '#', 'a', '\u{e9}', '\u{4e2d}', '\u{1f600}'];
@@ -534,8 +534,8 @@ impl From<Changing> for &'static str {
     }
 }
 
-/// The accessors over a string type of the standard library take their slices without a test. So a layout that comes from
-/// a storage of another kind is tested when it enters one, here against a text that it was not found in.
+/// The accessors over a string type of the standard library take their slices without a test. So a layout that comes
+/// from a storage of another kind is tested when it enters one, here against a text that it was not found in.
 #[cfg(feature = "alloc")]
 #[test]
 fn a_layout_is_tested_on_the_way_into_a_standard_string_type() {

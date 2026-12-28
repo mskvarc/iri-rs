@@ -23,8 +23,8 @@ use crate::{
 /// Replaces the bytes of `text` in `range` with `first` and then `second`, in place. The buffer grows by no more than
 /// the result needs. Returns `false`, with `text` unchanged, when `range` does not fall on character boundaries of
 /// `text`, which no layout of this crate gives. Panics, through [`check`], before it writes when the result would be
-/// longer than 4 GiB. Before it writes, it makes `layout` that of no component, which fits every text, so that not even a
-/// panic in between could leave one that does not. The caller writes the new one.
+/// longer than 4 GiB. Before it writes, it makes `layout` that of no component, which fits every text, so that not even
+/// a panic in between could leave one that does not. The caller writes the new one.
 fn splice(text: &mut String, layout: &mut Layout, range: Range<usize>, first: &str, second: &str) -> bool {
     let Range { start, end } = range;
     if start > end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
@@ -132,8 +132,8 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
         if splice(text, layout, start..old.path_end(), guard, path.as_str()) {
             let path_end = start + guard.len() + path.as_str().len();
             let query_end = path_end + old.query_end().saturating_sub(old.path_end());
-            // The old layout fits the old text. What comes before the path and what comes after it keep their characters,
-            // and the last two ends moved with the latter, so the new layout fits too.
+            // The old layout fits the old text. What comes before the path and what comes after it keep their
+            // characters, and the last two ends moved with the latter, so the new layout fits too.
             *layout = Layout::new(old.scheme_end(), start, path_end, query_end);
             debug_assert!(layout.fits_text(text), "a new path keeps the ends around it");
         } else {

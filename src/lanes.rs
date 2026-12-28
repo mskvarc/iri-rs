@@ -2,8 +2,8 @@
 //! operations make.
 //!
 //! NEON on `aarch64` and SSE2 on `x86_64` hold them on every CPU of these targets, so no step needs a detection of the
-//! CPU. Other targets, Miri and `--cfg iri_rs_scalar` hold them in an array, with the same results. No other module
-//! tells these builds apart.
+//! CPU. Other targets, Miri and `--cfg iri_rs_scalar` hold them in an array, with the same results. The module
+//! `scan::kernels` tells the same builds apart.
 
 use crate::{search::short_word, word::word};
 

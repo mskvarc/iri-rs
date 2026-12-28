@@ -1,25 +1,26 @@
 //! The whole-text scan: the components of a text from questions about all of its bytes at once.
 //!
-//! The grammar takes a text component by component, and where each one ends differs from text to text, so a CPU mispredicts
-//! a branch for most of them. This scan asks what a vector can answer in the same few instructions for every text.
+//! The grammar takes a text component by component, and where each one ends differs from text to text, so a CPU
+//! mispredicts a branch for most of them. This scan asks what a vector can answer in the same few instructions for
+//! every text.
 //!
-//! 1. Is the text *plain*, with nothing but the bytes of a path? Then it has no query, no fragment, no escape and no
-//!    character beyond ASCII. The lookup that answers this also marks `/`, `:` and `@` ([`PLAIN`]), and the first `/` ends
-//!    the authority.
+//! 1. Is the text *plain*, with nothing but the bytes of a path? Then it has no query, no fragment and no escape. In an
+//!    IRI a character beyond ASCII that is surely a `ucschar` may be there too. The lookup that answers this also marks
+//!    `/`, `:` and `@` ([`PLAIN`]), and the first `/` ends the authority.
 //! 2. Where are the `?`, `#` and `%` of any other text ([`TEXT`])? The first bits of their bitmaps end the path and the
 //!    query, and one shift of the bitmap of the hex digits checks every escape.
 //!
-//! The classes of the components nest, `reg-name` in `userinfo` in the path in the query. So a byte that a query may hold
-//! is right wherever the delimiters put it, and only the scheme, the `:` and `@` of the authority, a second `#` and the
-//! escapes need a check of their own.
+//! The classes of the components nest, `reg-name` in `userinfo` in the path in the query. So a byte that a query may
+//! hold is right wherever the delimiters put it, and only the scheme, the `:` and `@` of the authority, a second `#`
+//! and the escapes need a check of their own.
 //!
-//! The answer is an [`Ends`]. It holds the layout that the grammar finds, or the fault that the grammar reports, or nothing
-//! where the grammar has to decide, as for an `IPv4address` in an IP literal, a private use character or a fault in the
+//! The answer is an [`Ends`]. It holds the layout that the grammar finds, or the fault that the grammar reports, or
+//! nothing where the grammar has to decide, as for an `IPvFuture` address or for a fault after a `:` or `@` of the
 //! authority. The loads take no bounds check, and every one lies inside the text.
 //!
-//! [`whole_scan`] writes the scan once for each level of the CPU, over the functions that the module of the level defines.
-//! A `Half` is 32 bytes of the text or of their classes, and a mask of a `Half` or of 16 bytes holds `1 << SHIFT` or
-//! `1 << SHIFT16` equal bits for each byte.
+//! [`whole_scan`] writes the scan once for each level of the CPU, over the functions that the module of the level
+//! defines. A `Half` is 32 bytes of the text or of their classes, and a mask of a `Half` or of 16 bytes holds
+//! `1 << SHIFT` or `1 << SHIFT16` equal bits for each byte.
 //!
 //! | Function | Result |
 //! |---|---|
@@ -29,7 +30,7 @@
 //! | `tail` | what `head` leaves of a text of up to 64 bytes, which may repeat bytes |
 //! | `classify`, `classify16` | the classes of the bytes in [`Nibbles`] |
 //! | `least`, `all` | the smaller class of each byte pair, and whether no class is 0 |
-//! | `marks`, `zeros` | the mask of the marks of [`PLAIN`], with one bit more where it has room, and that of the classes 0 |
+//! | `marks`, `zeros` | the masks of the marks of [`PLAIN`], plus one bit where it has room, and of the classes 0 |
 //! | `delimiters` | the bitmaps of the marks of [`TEXT`] in two halves, the second at an offset |
 //! | `members`, `equal` | the same for the classes that are not 0, and for one byte |
 //! | `settled` | the classes with those of the bytes beyond ASCII made not 0 |
@@ -61,9 +62,10 @@ use crate::{
 };
 
 /// The nibble tables of the bytes in `set`, with a mark on three of them. `low[b & 15] & high[b >> 4]` is not 0 exactly
-/// where `b` is in the set, and it holds the bit of a mark exactly where `b` is the byte of the mark. The other bits each
-/// stand for one set of low nibbles, and a high nibble takes the bits of every such set within its own. Their evaluation
-/// fails where the set needs more bits than the marks leave, or where the tables differ from the set on any byte.
+/// where `b` is in the set, and it holds the bit of a mark exactly where `b` is the byte of the mark. The other bits
+/// each stand for one set of low nibbles, and a high nibble takes the bits of every such set within its own. Their
+/// evaluation fails where the set needs more bits than the marks leave, or where the tables differ from the set on any
+/// byte.
 const fn marked(set: &[bool; 256], marks: [(u8, u8); 3]) -> Nibbles {
     let mut rows = [0_u16; 16];
     let mut byte = 0;
@@ -166,7 +168,8 @@ pub(crate) const MARKS: u8 = 0x80 | 0x20 | 0x08;
 /// The byte that fills a register past the end of a short text: plain, unmarked, a byte of a scheme and no hex digit.
 pub(crate) const FILL: u8 = b'z';
 
-/// The nibble tables of pairs of adjacent bytes. A pair is in the set where the four entries of its nibbles share a bit.
+/// The nibble tables of pairs of adjacent bytes. A pair is in the set where the four entries of its nibbles share a
+/// bit.
 pub(crate) struct Pairs {
     /// For the first byte.
     pub(crate) first: Nibbles,
@@ -174,10 +177,10 @@ pub(crate) struct Pairs {
     pub(crate) second: Nibbles,
 }
 
-/// The pairs of bytes in UTF-8 that belong to a character which may be no `ucschar` (RFC 3987 section 2.2). The lead bytes
-/// `0xC3` to `0xED` settle their character. For the others these pairs hold the C1 controls, the private use characters,
-/// U+FDC0 to U+FDFF, U+FFC0 to U+FFFF and U+E0000 to U+EFFFF. A character that ends in `0xBF` and `0xBE` or `0xBF` may be
-/// one of the last two code points of a plane.
+/// The pairs of bytes in UTF-8 that belong to a character which may be no `ucschar` (RFC 3987 section 2.2). The lead
+/// bytes `0xC3` to `0xED` settle their character. For the others these pairs hold the C1 controls, the private use
+/// characters, U+FDC0 to U+FDFF, U+FFC0 to U+FFFF and U+E0000 to U+EFFFF. A character that ends in `0xBF` and `0xBE` or
+/// `0xBF` may be one of the last two code points of a plane.
 pub(crate) const PAIRS: Pairs = {
     /// Every continuation byte, by its high nibble.
     const CONTINUATION: u16 = 0x0F00;
@@ -244,8 +247,8 @@ impl Ends {
     }
 }
 
-/// A text of `N` bytes or more. Only [`new`](AtLeast::new) makes one, so a function that takes it can load from the first
-/// and the last `N` bytes without a test of its own.
+/// A text of `N` bytes or more. Only [`new`](AtLeast::new) makes one, so a function that takes it can load from the
+/// first and the last `N` bytes without a test of its own.
 #[derive(Clone, Copy)]
 pub(crate) struct AtLeast<'a, const N: usize>(&'a [u8]);
 
@@ -313,8 +316,8 @@ pub(crate) fn short(bytes: &[u8]) -> (u64, u64) {
     (word | FILLING << (8 * len), FILLING)
 }
 
-/// The end of the scheme of a text whose first 8 bytes are `word`, where that is `https`, `http` or `file` with `//` after
-/// it, or 0.
+/// The end of the scheme of a text whose first 8 bytes are `word`, where that is `https`, `http` or `file` with `//`
+/// after it, or 0.
 #[inline]
 pub(crate) const fn hierarchical(word: u64) -> usize {
     let seven = word & 0x00FF_FFFF_FFFF_FFFF;
@@ -334,8 +337,8 @@ pub(crate) const fn is_urn(word: u64) -> bool {
 }
 
 /// The end of the authority from `start` of a text whose bytes are allowed, where the path starts by `limit` at the
-/// latest, or 0 where the authority breaks its rule. `stops` marks each `/`, `:` and `@` of the first 32 bytes from `start`
-/// on, with `1 << SHIFT` bits per byte.
+/// latest, or 0 where the authority breaks its rule. `stops` marks each `/`, `:` and `@` of the first 32 bytes from
+/// `start` on, with `1 << SHIFT` bits per byte.
 pub(crate) fn authority<const SHIFT: u32>(bytes: &[u8], start: usize, mut stops: u64, limit: usize) -> usize {
     let mut host = start;
     // Whether a `:` with more than a port after it needs an `@` to make it a part of the user info.
@@ -369,8 +372,9 @@ pub(crate) fn authority<const SHIFT: u32>(bytes: &[u8], start: usize, mut stops:
     }
 }
 
-/// Whether the bytes `inside` are an authority, where every byte is allowed and none is a `/`: at most one `@`, and after
-/// it at most one `:`, with digits alone behind that. Each bitmap has one bit for a byte, at any distance from the next.
+/// Whether the bytes `inside` are an authority, where every byte is allowed and none is a `/`: at most one `@`, and
+/// after it at most one `:`, with digits alone behind that. Each bitmap has one bit for a byte, at any distance from
+/// the next.
 #[inline]
 pub(crate) const fn is_authority(at_signs: u64, colons: u64, digits: u64, inside: u64) -> bool {
     /// The bits above the lowest one of `bits`, or none where that is 0.
@@ -393,9 +397,9 @@ pub(crate) const fn port(bytes: &[u8], start: usize) -> usize {
     end
 }
 
-/// The fault at `at`, the first one of a text, as the grammar reports it, or nothing where the authority before it has to be
-/// read. `stop` is the first `/`, `:` or `@` from `start`, or at least 64 or the length of the text where there is none
-/// before.
+/// The fault at `at`, the first one of a text, as the grammar reports it, or nothing where the authority before it has
+/// to be read. `stop` is the first `/`, `:` or `@` from `start`. Where there is none in the bytes that were searched
+/// for one, it is the end of the authority, the end of those bytes, which is at least 32, or the length of the text.
 #[cold]
 #[inline(never)]
 pub(crate) fn fault(bytes: &[u8], scheme: usize, start: usize, stop: usize, path_end: usize, query_end: usize, at: usize) -> Ends {
@@ -413,8 +417,8 @@ pub(crate) fn fault(bytes: &[u8], scheme: usize, start: usize, stop: usize, path
             2
         }
     } else if start <= at && at < end && bytes[start] != b'[' {
-        // No `:` and no `@` comes before the fault, so it lies in the first part of the authority, which an `@` makes the
-        // user info.
+        // No `:` and no `@` comes before the fault, so it lies in the first part of the authority, which an `@` makes
+        // the user info.
         let is_host = matches!(bytes.get(end), None | Some(b'/' | b'?' | b'#')) || !at_sign_follows(bytes, at);
         if is_host { 3 } else { 4 }
     } else {
@@ -423,9 +427,9 @@ pub(crate) fn fault(bytes: &[u8], scheme: usize, start: usize, stop: usize, path
     Ends::faulty(scheme, at, component)
 }
 
-/// The ends of a text of 1 to 3 bytes that is a path without a `:` and without two `/` at its start, such a path after a
-/// scheme of one letter, or a query or fragment without another delimiter and without an escape. Such texts are common
-/// references, and a few lookups settle them.
+/// The ends of a text of 1 to 3 bytes that is a path without a `:` and without two `/` at its start, such a path after
+/// a scheme of one letter, or a query or fragment without another delimiter and without an escape. Such texts are
+/// common references, and a few lookups settle them.
 #[inline]
 pub(crate) const fn tiny(bytes: &[u8]) -> Option<Ends> {
     /// The bytes that decide nothing, `:` and `%` left out: bit 0 for those of a path and bit 1 for those of a query.
@@ -467,8 +471,8 @@ pub(crate) fn is_user_info(bytes: &[u8], start: usize, at: usize) -> bool {
         .is_some_and(|(&last, user_info)| last == b'@' && !user_info.iter().any(|byte| matches!(byte, b'/' | b'@')))
 }
 
-/// The offset of the first character beyond ASCII that its component may not hold, or the length of the text. An IRI may
-/// hold a `ucschar` in any component that has other characters than digits, and an `iprivate` in its query.
+/// The offset of the first character beyond ASCII that its component may not hold, or the length of the text. An IRI
+/// may hold a `ucschar` in any component that has other characters than digits, and an `iprivate` in its query.
 #[cold]
 #[inline(never)]
 pub(crate) fn first_unfit(bytes: &[u8], path_end: usize, query_end: usize) -> usize {
@@ -506,8 +510,8 @@ pub(crate) const fn ends_in_ipv4(bytes: &[u8], from: usize, colons: u64, digits:
 /// Whether the `len` bytes after the `[` of an IP literal are an `IPv6address` (RFC 3986 section 3.2.2) without an
 /// `IPv4address`, from the bitmaps of its `:` and its hex digits. `len` is less than 64.
 ///
-/// The address has no other byte, no five digits in a row, at most one `::`, no single `:` at an end, and eight groups of
-/// digits, or at most seven with a `::`.
+/// The address has no other byte, no five digits in a row, at most one `::`, no single `:` at an end, and eight groups
+/// of digits, or at most seven with a `::`.
 #[inline]
 pub(crate) const fn is_ipv6(colons: u64, digits: u64, len: u32) -> bool {
     let all = (1 << len) - 1;
@@ -523,8 +527,8 @@ pub(crate) const fn is_ipv6(colons: u64, digits: u64, len: u32) -> bool {
         && if doubles == 0 { groups == 8 } else { groups <= 7 }
 }
 
-/// Checks `ends`, what the scan `name` gave for `text` as a reference of `C`, against the scanner of constant evaluation,
-/// which has no such scan. A layout is that of the scanner and fits the text, and a fault has its offset.
+/// Checks `ends`, what the scan `name` gave for `text` as a reference of `C`, against the scanner of constant
+/// evaluation, which has no such scan. A layout is that of the scanner and fits the text, and a fault has its offset.
 #[cfg(any(test, iri_rs_fuzzing))]
 #[track_caller]
 pub(crate) fn assert_ends<C: Charset>(text: &str, ends: Ends, name: &str) {
@@ -614,8 +618,8 @@ macro_rules! whole_scan {
             marked_text::<U>(bytes, plain, scheme, start, stop)
         }
 
-        /// The offset of the first byte from `start` that `marks`, the marks of the 32 bytes of `head`, names, or 32 or the
-        /// length of a shorter text. The second 16 bytes start with `repeated` bytes of the first.
+        /// The offset of the first byte from `start` that `marks`, the marks of the 32 bytes of `head`, names, or 32 or
+        /// the length of a shorter text. The second 16 bytes start with `repeated` bytes of the first.
         #[inline]
         $(#[$features])*
         fn first_mark(marks: u64, start: usize, repeated: usize) -> usize {
@@ -639,8 +643,8 @@ macro_rules! whole_scan {
         }
 
         /// The length of a plain text. For another text of more than 64 bytes, the offset of its first byte that is not
-        /// plain, and 0 for a shorter one, where with `U` a character beyond ASCII that is surely a `ucschar` is plain too.
-        /// `first` holds the classes of `start`, the bytes that `head` gave.
+        /// plain, and 0 for a shorter one, where with `U` a character beyond ASCII that is surely a `ucschar` is plain
+        /// too. `first` holds the classes of `start`, the bytes that `head` gave.
         #[inline]
         $(#[$features])*
         fn plain_until<const U: bool>(text: AtLeast<'_, 17>, start: Half, first: Half) -> usize {
@@ -670,8 +674,8 @@ macro_rules! whole_scan {
             from + (!members(classes.0, classes.1, 32)).trailing_zeros() as usize
         }
 
-        /// The smaller of the classes of each byte of two halves and its partner, which `all` finds not 0 where all 64 bytes
-        /// are plain.
+        /// The smaller of the classes of each byte of two halves and its partner, which `all` finds not 0 where all 64
+        /// bytes are plain.
         #[inline]
         $(#[$features])*
         fn plain_step(text: (Half, Half)) -> Half {
@@ -735,8 +739,8 @@ macro_rules! whole_scan {
             marked_text::<U>(bytes, plain, scheme, start, stop)
         }
 
-        /// [`general`] for a text of up to 64 bytes. Most references have a query or a fragment, so it makes all bitmaps at
-        /// once and asks for no plain text first.
+        /// [`general`] for a text of up to 64 bytes. It makes all bitmaps at once and asks for no plain text first, so
+        /// no branch depends on whether the text has a query or a fragment.
         #[inline]
         $(#[$features])*
         fn general_64<const U: bool>(text: AtLeast<'_, 17>) -> Ends {
@@ -753,9 +757,10 @@ macro_rules! whole_scan {
                 };
                 faults &= u64::MAX >> (64 - len);
             }
-            // Unlike in a longer text, no branch asks whether there are any. Half of all references have one.
+            // Unlike in a longer text, no branch asks whether there are any. A CPU would mispredict it.
             let (question, hash, percent) = delimiters(classes.0, classes.1, second);
-            // The bit after the last byte, which a text of 64 bytes does not need: the searches then end at 64 by themselves.
+            // The bit after the last byte, which a text of 64 bytes does not need: the searches then end at 64 by
+            // themselves.
             let end = 2 << (len - 1);
             let path_end = (question | hash | end).trailing_zeros() as usize;
             let query_end = (hash | end).trailing_zeros() as usize;
@@ -770,7 +775,8 @@ macro_rules! whole_scan {
             let mut scheme = 0;
             if colon < slash.min(path_end) {
                 let others = zeros(classify(first, &Tables::<SCHEME, false>::NIBBLES));
-                // `with_authority` looks for the marks in the first 64 bytes, so the authority has to start well before.
+                // `with_authority` looks for the marks in the first 64 bytes, so the authority has to start well
+                // before.
                 if colon >= 13 || (others.trailing_zeros() >> SHIFT) as usize != colon || !bytes[0].is_ascii_alphabetic() {
                     return Ends::UNSETTLED;
                 }
@@ -798,9 +804,9 @@ macro_rules! whole_scan {
             Ends::new(scheme, authority_end, path_end, query_end)
         }
 
-        /// The scan of a text of more than 16 bytes, for which `plain_until` gave `plain`. The scheme ends at `scheme`, and
-        /// the authority starts at `start`, or there is none where the two are equal. `stop` is the first mark of [`PLAIN`]
-        /// from `start`, or 32 bytes or more, or the length, where there is none before.
+        /// The scan of a text of more than 16 bytes, for which `plain_until` gave `plain`. The scheme ends at `scheme`,
+        /// and the authority starts at `start`, or there is none where the two are equal. `stop` is the first mark of
+        /// [`PLAIN`] from `start`, or 32 bytes or more, or the length, where there is none before.
         #[inline]
         $(#[$features])*
         fn marked_text<const U: bool>(bytes: &[u8], plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
@@ -841,7 +847,8 @@ macro_rules! whole_scan {
             with_authority(bytes, scheme, start, path_end, query_end)
         }
 
-        /// The ends of a text whose bytes and escapes are right and whose authority holds user info, a port or many bytes.
+        /// The ends of a text whose bytes and escapes are right and whose authority holds user info, a port or many
+        /// bytes.
         #[inline(never)]
         $(#[$features])*
         fn with_authority(bytes: &[u8], scheme: usize, start: usize, path_end: usize, query_end: usize) -> Ends {
@@ -880,7 +887,8 @@ macro_rules! whole_scan {
             Ends::new(scheme, end, path_end, query_end)
         }
 
-        /// The first 64 bytes, or all of a shorter text of 16 bytes or more, as two halves and the offset of the second.
+        /// The first 64 bytes, or all of a shorter text of 16 bytes or more, as two halves and the offset of the
+        /// second.
         #[inline]
         $(#[$features])*
         fn first_64(bytes: &[u8]) -> (Half, Half, usize) {
@@ -903,8 +911,8 @@ macro_rules! whole_scan {
             members(classify(first, digits), classify(last, digits), second)
         }
 
-        /// The bitmap of the bytes of two halves that no component may hold, where some class is 0 and a byte may be beyond
-        /// ASCII, and whether a character beyond ASCII is left to [`first_unfit`].
+        /// The bitmap of the bytes of two halves that no component may hold, where some class is 0 and a byte may be
+        /// beyond ASCII, and whether a character beyond ASCII is left to [`first_unfit`].
         #[inline]
         $(#[$features])*
         fn outsiders(text: (Half, Half), classes: (Half, Half), second: usize) -> (u64, bool) {
@@ -913,8 +921,8 @@ macro_rules! whole_scan {
             (outsiders, doubtful(text.0, text.1))
         }
 
-        /// The offset of the first byte of a text of up to 64 bytes that no component may hold, where no `?`, `#` or `%` comes
-        /// before it. One bitmap then answers for a faulty text, and the scan needs none of the others.
+        /// The offset of the first byte of a text of up to 64 bytes that no component may hold, where no `?`, `#` or
+        /// `%` comes before it. One bitmap then answers for a faulty text, and the scan needs none of the others.
         #[inline]
         $(#[$features])*
         fn first_outsider(bytes: &[u8], classes: (Half, Half), second: usize) -> Option<usize> {
@@ -922,8 +930,8 @@ macro_rules! whole_scan {
             bytes.get(at).is_some_and(|byte| !matches!(byte, b'?' | b'#' | b'%')).then_some(at)
         }
 
-        /// [`marked_text`] for a text of up to 64 bytes. The second half of a text of less than 32 bytes is a constant, so
-        /// the compiler works out its part of [`halves`] in advance.
+        /// [`marked_text`] for a text of up to 64 bytes. The second half of a text of less than 32 bytes is a constant,
+        /// so the compiler works out its part of [`halves`] in advance.
         #[inline(never)]
         $(#[$features])*
         fn up_to_64<const U: bool>(bytes: &[u8], scheme: usize, start: usize, stop: usize) -> Ends {
@@ -954,7 +962,8 @@ macro_rules! whole_scan {
                 faults &= u64::MAX >> (64 - len);
             }
             let (question, hash, percent) = if delimited { delimiters(classes.0, classes.1, second) } else { (0, 0, 0) };
-            // The bit after the last byte, which a text of 64 bytes does not need: the search then ends at 64 by itself.
+            // The bit after the last byte, which a text of 64 bytes does not need: the search then ends at 64 by
+            // itself.
             let end = 2 << (len - 1);
             let path_end = (question | hash | end).trailing_zeros() as usize;
             let query_end = (hash | end).trailing_zeros() as usize;
@@ -970,8 +979,9 @@ macro_rules! whole_scan {
             settle(bytes, scheme, start, stop, path_end, query_end)
         }
 
-        /// The answer for a text with its first fault at `at`, which is the length where there is none, and with characters
-        /// beyond ASCII that a component may not hold where `doubt` is set. `ends` are those of the path and the query.
+        /// The answer for a text with its first fault at `at`, which is the length where there is none, and with
+        /// characters beyond ASCII that a component may not hold where `doubt` is set. `ends` are those of the path and
+        /// the query.
         #[inline(never)]
         $(#[$features])*
         fn doubted(bytes: &[u8], scheme: usize, start: usize, stop: usize, ends: (usize, usize), at: usize, doubt: bool) -> Ends {
@@ -1056,8 +1066,8 @@ macro_rules! whole_scan {
             settle(bytes, scheme, start, stop, path_end, query_end)
         }
 
-        /// [`beyond_64`] for an IRI whose first byte that is not plain is beyond ASCII. Most such texts hold no `?`, `#` or
-        /// `%`, and need no bitmaps then.
+        /// [`beyond_64`] for an IRI whose first byte that is not plain is beyond ASCII. Most such texts hold no `?`,
+        /// `#` or `%`, and need no bitmaps then.
         #[inline(never)]
         $(#[$features])*
         fn beyond_ascii_and_64(text: AtLeast<'_, 65>, plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
@@ -1106,8 +1116,8 @@ macro_rules! whole_scan {
             }
         }
 
-        /// The answer for a text whose first byte that is not plain is the one at `at`, which no component may hold but an IP
-        /// literal.
+        /// The answer for a text whose first byte that is not plain is the one at `at`, which no component may hold but
+        /// an IP literal.
         #[inline]
         $(#[$features])*
         fn outsider<const U: bool>(bytes: &[u8], scheme: usize, start: usize, stop: usize, at: usize) -> Ends {
@@ -1118,7 +1128,8 @@ macro_rules! whole_scan {
             }
         }
 
-        /// [`outsider`] for a byte that may lie in the authority. After the `@` of a user info, a `[` starts an IP literal.
+        /// [`outsider`] for a byte that may lie in the authority. After the `@` of a user info, a `[` starts an IP
+        /// literal.
         #[cold]
         #[inline(never)]
         $(#[$features])*
@@ -1153,8 +1164,8 @@ macro_rules! whole_scan {
             if end == len {
                 return Ends::new(scheme, len, len, len);
             }
-            // The rest is a relative reference, whose path, query and fragment follow the same rules. Alone, a `//` at its
-            // start would begin an authority, and here it belongs to the path.
+            // The rest is a relative reference, whose path, query and fragment follow the same rules. Alone, a `//` at
+            // its start would begin an authority, and here it belongs to the path.
             let rest = &bytes[end..];
             if !matches!(rest[0], b'/' | b'?' | b'#') || rest.starts_with(b"//") {
                 return Ends::UNSETTLED;

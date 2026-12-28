@@ -54,8 +54,8 @@ impl Directory {
     }
 }
 
-/// The identifier of `out`, whose layout is `layout`. The storages of the base and the reference, `B` and `R`, say whether
-/// the layout is taken as it is, or tested because one of them may give another text on every call.
+/// The identifier of `out`, whose layout is `layout`. The storages of the base and the reference, `B` and `R`, say
+/// whether the layout is taken as it is, or tested because one of them may give another text on every call.
 ///
 /// # Safety
 ///
@@ -93,8 +93,8 @@ fn resolve<B: Deref<Target = str>, R: Deref<Target = str>, C: Charset, F: Form>(
     let mut out = buffer(head.len() + text.len());
     out.append::<false>(head);
     out.append::<false>(text);
-    // SAFETY: over a stable storage the layout of the base fits its text. The result keeps that text up to the last end of
-    // the layout, and a character or nothing follows it.
+    // SAFETY: over a stable storage the layout of the base fits its text. The result keeps that text up to the last end
+    // of the layout, and a character or nothing follows it.
     unsafe { joined::<B, R, C>(out.finish(), base.layout) }
 }
 
@@ -117,9 +117,9 @@ fn resolve_components<B: Deref<Target = str>, R: Deref<Target = str>, C: Charset
         let mut out = buffer(head.len() + text.len());
         out.append::<false>(head);
         out.append::<false>(text);
-        // SAFETY: over stable storages both layouts fit their texts. The text is the base up to an end of its layout and
-        // then the reference. Each end is one of the base before that place, or one of the reference moved behind it, so
-        // it keeps its order and the characters around it.
+        // SAFETY: over stable storages both layouts fit their texts. The text is the base up to an end of its layout
+        // and then the reference. Each end is one of the base before that place, or one of the reference moved behind
+        // it, so it keeps its order and the characters around it.
         return unsafe { joined::<B, R, C>(out.finish(), from.layout.followed_by(layout, head.len())) };
     }
     let kept = if layout.has_scheme() {
@@ -158,8 +158,8 @@ fn without_dots<C: Charset>(reference: Parsed<'_>, mut out: String, written: Lay
     };
     let tail = reference.get(reference.layout.path_end()..);
     let start = out.len().saturating_sub(tail.len() + path.len());
-    // What comes before `start` holds the scheme and the authority, whose ends are right where it fits. Where it does not,
-    // the authority alone is too long, and no dot segment removes that.
+    // What comes before `start` holds the scheme and the authority, whose ends are right where it fits. Where it does
+    // not, the authority alone is too long, and no dot segment removes that.
     check(start);
     Sink::truncate(&mut out, start + first);
     remove_from(path.get(first..).unwrap_or_default(), &mut out, written.authority_end());
@@ -245,9 +245,10 @@ fn merge<B: Deref<Target = str>, R: Deref<Target = str>, C: Charset, F: Form>(
         // A directory that is not the one of this base, which no caller gives.
         return Identifier::written(out, written);
     }
-    // SAFETY: over stable storages both layouts fit their texts. The text is a prefix of the base that holds its scheme and
-    // its authority, a `/` or nothing, and a suffix of the reference that starts in its path. The first two ends are those
-    // of the base, and the last two those of the reference moved with its suffix, so each keeps the characters around it.
+    // SAFETY: over stable storages both layouts fit their texts. The text is a prefix of the base that holds its scheme
+    // and its authority, a `/` or nothing, and a suffix of the reference that starts in its path. The first two ends
+    // are those of the base, and the last two those of the reference moved with its suffix, so each keeps the
+    // characters around it.
     unsafe { joined::<B, R, C>(out, written) }
 }
 

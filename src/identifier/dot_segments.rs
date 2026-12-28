@@ -127,7 +127,8 @@ pub(crate) fn climb_directory<'a>(directory: &str, reference: &'a str) -> Climb<
 }
 
 /// Appends `path` to `out` with its dot segments removed, as RFC 3986 section 5.2.4 removes them, never cutting back
-/// what `out` holds before `floor`. What it holds from there on is empty or ends with a `/`, and `path` goes on with it.
+/// what `out` holds before `floor`. What it holds from there on is empty or ends with a `/`, and `path` goes on with
+/// it.
 #[inline]
 pub(crate) fn remove(path: &str, out: &mut impl Sink, floor: usize) {
     let first = first_dot_segment(path.as_bytes());

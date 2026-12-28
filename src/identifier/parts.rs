@@ -124,8 +124,8 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
             text.push('#');
             text.push_str(fragment.as_str());
         }
-        // SAFETY: `text` is made of whole texts, and each end was taken between two of them, in order. A `:` was written
-        // before the end of a scheme, a `//` where an authority starts, and a `?` or nothing after the path.
+        // SAFETY: `text` is made of whole texts, and each end was taken between two of them, in order. A `:` was
+        // written before the end of a scheme, a `//` where an authority starts, and a `?` or nothing after the path.
         #[expect(unsafe_code, reason = "a layout taken while the text was written")]
         unsafe {
             Identifier::scanned(text, Layout::new(scheme_end, authority_end, path_end, query_end))

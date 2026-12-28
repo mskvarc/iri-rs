@@ -41,8 +41,9 @@ pub fn kernels_agree(selector: u8, bytes: &[u8]) {
     }
 }
 
-/// Checks the whole-text scan of every level that the host supports against the scanner of constant evaluation, on `text`
-/// as an IRI and as a URI: a layout is that of the scanner and fits the text, and a fault lies where the scanner finds it.
+/// Checks the whole-text scan of every level that the host supports against the scanner of constant evaluation, on
+/// `text` as an IRI and as a URI: a layout is that of the scanner and fits the text, and a fault lies where the scanner
+/// finds it.
 ///
 /// # Panics
 ///

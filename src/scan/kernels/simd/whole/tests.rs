@@ -224,8 +224,8 @@ fn the_scan_takes_only_the_characters_of_an_iri() {
     }
 }
 
-/// Every authority of up to 6 of a letter, a digit, `:` and `@`, with a path, a query or nothing after it, at the start of
-/// the text and where it ends at the offsets around 32 and 64.
+/// Every authority of up to 6 of a letter, a digit, `:` and `@`, with a path, a query or nothing after it, at the start
+/// of the text and where it ends at the offsets around 32 and 64.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_authorities() {
     for len in 0..=6 {
@@ -354,10 +354,10 @@ fn a_path_after_an_ip_literal_may_start_with_two_slashes() {
     assert_eq!(error.offset(), 14);
 }
 
-/// Every sequence of up to 5 pieces that a scan reads in a way of its own. Each is also tried with plain bytes before it,
-/// after its second piece or after its last, about as many as fill 16, 32 and 64 bytes, where the loads of the levels end.
-/// After the last piece they fill more than 64 bytes, so that what follows an IP literal is a long text by itself.
-/// Without optimisation the sequences have up to 4 pieces.
+/// Every sequence of up to 5 pieces that a scan reads in a way of its own. Each is also tried with plain bytes before
+/// it, after its second piece or after its last, about as many as fill 16, 32 and 64 bytes, where the loads of the
+/// levels end. After the last piece they fill more than 64 bytes, so that what follows an IP literal is a long text by
+/// itself. Without optimisation the sequences have up to 4 pieces.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_every_sequence_of_pieces() {
     const SEQUENCE: [&str; 15] = [

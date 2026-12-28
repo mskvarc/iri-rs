@@ -131,9 +131,9 @@ fn relativize<C: Charset>(base: Parsed<'_>, target: Parsed<'_>) -> (String, Layo
     if has_authority { without_scheme(target) } else { whole(target) }
 }
 
-/// Whether `reference` merges with the path of `base` to what the path of `target` is without its dot segments. The three
-/// have one scheme and one authority, the path of `base` starts with `/`, and that of `reference` is relative and not
-/// empty.
+/// Whether `reference` merges with the path of `base` to what the path of `target` is without its dot segments. The
+/// three have one scheme and one authority, the path of `base` starts with `/`, and that of `reference` is relative and
+/// not empty.
 ///
 /// The paths are written without their dot segments in one buffer, one after the other.
 fn merges_to_target(base: Parsed<'_>, target: Parsed<'_>, reference: Parsed<'_>) -> bool {
@@ -269,9 +269,9 @@ impl<S: Deref<Target = str>, C: Charset> Identifier<S, C, Full> {
     /// An identifier that RFC 8141 accepts as a URN gives itself where one of these rules would write a path, because a
     /// URN has no path segments to share, and RFC 8141 section 4.3 advises against such a reference.
     ///
-    /// Where such a reference would resolve elsewhere, as it can against a base with dot segments, the identifier without
-    /// its scheme, or the identifier, takes its place. They take its place too where the reference or its resolution
-    /// would pass 4 GiB, so the result never does.
+    /// Where such a reference would resolve elsewhere, as it can against a base with dot segments, the identifier
+    /// without its scheme, or the identifier, takes its place. They take its place too where the reference or its
+    /// resolution would pass 4 GiB, so the result never does.
     ///
     /// ```
     /// use iri_rs::Iri;

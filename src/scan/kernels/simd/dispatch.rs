@@ -142,8 +142,8 @@ const AVX2_AND_BMI: bool = cfg!(all(
 ));
 
 /// Whether the CPU has AVX2, BMI1, BMI2, LZCNT and POPCNT: known at compile time where the target enables them, and
-/// detected once at run time otherwise. `std` caches each feature by itself, so asking for five takes five tests, and one
-/// byte holds the answer for all of them.
+/// detected once at run time otherwise. `std` caches each feature by itself, so asking for five takes five tests, and
+/// one byte holds the answer for all of them.
 #[cfg(all(target_arch = "x86_64", feature = "std"))]
 #[inline]
 fn avx2_and_bmi() -> bool {
@@ -196,8 +196,9 @@ pub(crate) fn assert_agree<const K: u8>(bytes: &[u8], start: usize) {
     assert_x86_64_agree::<K>(bytes, start, expected);
 }
 
-/// Checks what the whole-text scan of every level that the CPU has gives for `text`, as an IRI and as a URI, against the
-/// scanner. `unsafe` code relies on the layouts of the scan, so a new level belongs in here before anything calls it.
+/// Checks what the whole-text scan of every level that the CPU has gives for `text`, as an IRI and as a URI, against
+/// the scanner. `unsafe` code relies on the layouts of the scan, so a new level belongs in here before anything calls
+/// it.
 #[cfg(any(test, iri_rs_fuzzing))]
 #[track_caller]
 pub(crate) fn assert_whole_agrees(text: &str) {

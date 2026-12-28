@@ -1,10 +1,11 @@
-//! The SIMD kernels: the class skips, and the whole-text scan of [`whole`](self::whole).
+//! The SIMD kernels: the class skips, and the whole-text scan of [`mod@whole`].
 //!
 //! The skip kernels are safe `#[target_feature]` functions that load their bytes with safe `u64` reads of one checked
-//! chunk, so they hold no raw pointer, no `transmute` and no unchecked indexing. Every one returns what the table kernel
-//! returns. The whole-text scan loads without a bounds check, always inside the text, because each check costs it a
-//! branch and it makes many loads at places that it has just computed. `dispatch` alone calls the kernels, which is unsafe
-//! for the CPU features they need. The module exists only on little-endian `aarch64` with NEON and on `x86_64` with SSE2.
+//! chunk, so they hold no raw pointer, no `transmute` and no unchecked indexing. Every one returns what the table
+//! kernel returns. The whole-text scan loads without a bounds check, always inside the text, because each check costs
+//! it a branch and it makes many loads at places that it has just computed. `dispatch` alone calls the kernels, which
+//! is unsafe for the CPU features they need. The module exists only on little-endian `aarch64` with NEON and on
+//! `x86_64` with SSE2.
 #![expect(
     clippy::indexing_slicing,
     reason = "each index is below a length checked before it, or is computed at compile time"

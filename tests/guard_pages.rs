@@ -1,5 +1,5 @@
-//! The parser on texts that end at, or start at, a page that cannot be read, so that a vector load past either end of its
-//! text faults instead of reading what happens to be there.
+//! The parser on texts that end at, or start at, a page that cannot be read, so that a vector load past either end of
+//! its text faults instead of reading what happens to be there.
 #![cfg(unix)]
 
 use iri_rs::{Identifier, Iri, IriRef, UriRef};

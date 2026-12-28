@@ -276,7 +276,8 @@ fn digits(text: Half) -> u64 {
     mask(digit_bytes(text))
 }
 
-/// The bitmap of a text from that of two halves, the second of which starts at `second` and may repeat bytes of the first.
+/// The bitmap of a text from that of two halves, the second of which starts at `second` and may repeat bytes of the
+/// first.
 #[inline]
 const fn joined(bits: u64, second: usize) -> u64 {
     if second == 32 { bits } else { bits & 0xFFFF_FFFF | bits >> 32 << second }
@@ -285,8 +286,8 @@ const fn joined(bits: u64, second: usize) -> u64 {
 /// The bitmaps of the marks of [`TEXT`]: `?` in bit 7, `#` in bit 5 and `%` in bit 3.
 ///
 /// A bitmap for each mark by itself takes a compare, a mask and three additions of neighbours, 11 instructions for 64
-/// bytes. Here the bytes go into four registers with every fourth byte, two steps gather the same bit of four neighbours
-/// in one nibble, and the last one joins two nibbles, which takes 20 instructions for all three.
+/// bytes. Here the bytes go into four registers with every fourth byte, two steps gather the same bit of four
+/// neighbours in one nibble, and the last one joins two nibbles, which takes 20 instructions for all three.
 #[inline]
 #[target_feature(enable = "neon")]
 fn delimiters(first: Half, last: Half, second: usize) -> (u64, u64, u64) {

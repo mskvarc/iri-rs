@@ -134,8 +134,8 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
 
     /// Parses `bytes` as UTF-8 and as the production of `C` and `F` at once, accepting what [`str::from_utf8`] and then
     /// [`parse`](Identifier::parse) accept. Bytes that are all ASCII take no UTF-8 check, and in most texts the scan
-    /// that finds the components also finds them to be ASCII. Other bytes are checked as UTF-8 and then parsed, after that
-    /// scan, so where most texts hold characters beyond ASCII the two calls are faster.
+    /// that finds the components also finds them to be ASCII. Other bytes are checked as UTF-8 and then parsed, after
+    /// that scan, so where most texts hold characters beyond ASCII the two calls are faster.
     ///
     /// ```
     /// use iri_rs::{Iri, error::Reason};
@@ -161,8 +161,8 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
             };
         }
         debug_assert!(bytes.is_ascii(), "the scan of a URI settled a byte from 0x80 up");
-        // SAFETY: the scan of a URI settles no text with a byte from `0x80` up, and where it settled nothing the bytes were
-        // tested just now, so they are ASCII, which is UTF-8.
+        // SAFETY: the scan of a URI settles no text with a byte from `0x80` up, and where it settled nothing the bytes
+        // were tested just now, so they are ASCII, which is UTF-8.
         #[expect(unsafe_code, reason = "bytes that the scan of a URI settles, or that a test found to be ASCII")]
         let text = unsafe { str::from_utf8_unchecked(bytes) };
         match layout {

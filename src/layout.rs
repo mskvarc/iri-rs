@@ -2,9 +2,9 @@
 //! with its layout, which every operation reads.
 //!
 //! All slicing of an identifier's text goes through the ranges here. Every boundary is the offset of an ASCII delimiter
-//! or of an end of the text. [`Parsed`] tests the bounds of each slice, by `str::get` or by [`part`] and [`start`], so no
-//! layout, even a wrong one, can make an accessor panic or read outside the text. [`Fitting`] is the proof that a layout
-//! fits its text, and tests nothing more.
+//! or of an end of the text. [`Parsed`] tests the bounds of each slice, by `str::get` or by [`part`] and [`start`], so
+//! no layout, even a wrong one, can make an accessor panic or read outside the text. [`Fitting`] is the proof that a
+//! layout fits its text, and tests nothing more.
 
 use core::ops::Range;
 #[cfg(any(feature = "alloc", test))]
@@ -132,9 +132,9 @@ impl Layout {
         }
     }
 
-    /// Whether the layout fits `text`: its ends are in order and inside the text, no end and no start of a component but the
-    /// fragment splits a character, and the delimiters that the ranges leave out are there. The scan of a text gives such a
-    /// layout, and so do the operations.
+    /// Whether the layout fits `text`: its ends are in order and inside the text, no end and no start of a component
+    /// but the fragment splits a character, and the delimiters that the ranges leave out are there. The scan of a text
+    /// gives such a layout, and so do the operations.
     #[inline]
     pub(crate) fn fits_text(&self, text: &str) -> bool {
         let [scheme_end, authority_end, path_end, query_end] = self.ends.map(|end| end as usize);
@@ -150,8 +150,8 @@ impl Layout {
                 || scheme_end + 2 <= authority_end && is_ascii(scheme_end) && is_ascii(scheme_end + 1) && is_boundary(text, authority_end))
     }
 
-    /// The layout itself where it fits `text`, and otherwise one that does: a path alone, or nothing in a text past 4 GiB,
-    /// whose length no end reaches. No operation gives a layout that does not fit.
+    /// The layout itself where it fits `text`, and otherwise one that does: a path alone, or nothing in a text past 4
+    /// GiB, whose length no end reaches. No operation gives a layout that does not fit.
     #[inline]
     pub(crate) fn fitted_to(self, text: &str) -> Layout {
         if self.fits_text(text) {
@@ -231,8 +231,8 @@ impl Layout {
     }
 }
 
-/// Whether a character of `text` starts at `at`, or the text ends there. `str::is_char_boundary` tests for 0 first, which
-/// costs two instructions for each end of each component and which no component but the first needs.
+/// Whether a character of `text` starts at `at`, or the text ends there. `str::is_char_boundary` tests for 0 first,
+/// which costs two instructions for each end of each component and which no component but the first needs.
 #[inline]
 fn is_boundary(text: &str, at: usize) -> bool {
     match text.as_bytes().get(at) {
@@ -409,8 +409,8 @@ impl<'a> Fitting<'a> {
         self.layout.query().map(|range| unsafe { self.slice(range) })
     }
 
-    /// The fragment, without its `#`. Its start is tested, because the layout of an unchecked text past 4 GiB cannot name
-    /// it.
+    /// The fragment, without its `#`. Its start is tested, because the layout of an unchecked text past 4 GiB cannot
+    /// name it.
     #[inline]
     pub(crate) fn fragment(self) -> Option<&'a str> {
         let hash = self.layout.query_end();

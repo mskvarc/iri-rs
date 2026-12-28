@@ -176,8 +176,8 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
-    /// The identifier of `text`, whose layout an operation of this crate found. Over a stable storage the layout is tested
-    /// against the text, once, for all the accessors to come.
+    /// The identifier of `text`, whose layout an operation of this crate found. Over a stable storage the layout is
+    /// tested against the text, once, for all the accessors to come.
     #[inline]
     fn from_raw(text: S, layout: Layout) -> Identifier<S, C, F> {
         let layout = if is_stable::<S>() { layout.fitted_to(&text) } else { layout };

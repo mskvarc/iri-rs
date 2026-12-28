@@ -123,8 +123,8 @@ fn a_layout_that_fits_needs_no_test() {
     assert!(fitting > 50, "only {fitting} layouts fit");
 }
 
-/// A text past 4 GiB that is not checked has saturated ends, which can lie inside a character or before a component that
-/// starts later. The saturated layout is tried on a short text here.
+/// A text past 4 GiB that is not checked has saturated ends, which can lie inside a character or before a component
+/// that starts later. The saturated layout is tried on a short text here.
 #[test]
 fn a_saturated_layout_gives_way() {
     let saturated = Layout::new(usize::MAX, usize::MAX, usize::MAX, usize::MAX);
