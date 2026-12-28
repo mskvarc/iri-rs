@@ -258,18 +258,6 @@ pub(crate) mod runtime {
         }
     }
 
-    /// The layout of `bytes` as a URI, where the kernel [`whole`] finds one, and then every byte is ASCII. Any bytes
-    /// serve. `None` says nothing about them.
-    #[inline]
-    pub(crate) fn settled_uri<F: Form>(bytes: &[u8]) -> Option<Layout> {
-        let ends = if matches!(bytes.len(), 1..=Ends::LONGEST) {
-            whole::<false>(bytes)
-        } else {
-            Ends::UNSETTLED
-        };
-        ends.layout().filter(|layout| follows::<F>(layout.scheme_end()))
-    }
-
     /// Whether a text whose scheme ends at `scheme_end` has a scheme where the form `F` asks for one, and none where it
     /// forbids one.
     #[inline]

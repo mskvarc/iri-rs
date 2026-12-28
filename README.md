@@ -83,7 +83,7 @@ A rejection is a `SyntaxError`, with the reason and the byte offset of the first
 
 An identifier records where its components end in four `u32` offsets, so every accessor is constant-time, an owned `Iri` takes 40 bytes, and input longer than 4 GiB is rejected. An operation whose result would be longer panics.
 
-`parse_bytes()` parses bytes as UTF-8 and as the production at once. Bytes that are all ASCII take no UTF-8 check, and in most texts the scan that finds the components also finds them to be ASCII. Other bytes are checked as UTF-8 and then parsed, after that scan, so where most texts hold characters beyond ASCII `str::from_utf8()` followed by `parse()` is faster. The group `parse/bytes` of `benches/parse.rs` measures `parse_bytes()` against those two calls and against `parse()` of a `str`. `concat()` appends a local name to a parsed namespace, and scans only the local name where it cannot change an earlier component. `accepts_suffix()` gives the verdict alone and allocates nothing.
+`parse_bytes()` parses bytes as UTF-8 and as the production at once. Bytes that are all ASCII take one scan and no UTF-8 check. Other bytes are checked as UTF-8 and then parsed, after that scan, so where most texts hold characters beyond ASCII `str::from_utf8()` followed by `parse()` is faster. The group `parse/bytes` of `benches/parse.rs` measures `parse_bytes()` against those two calls and against `parse()` of a `str`. `concat()` appends a local name to a parsed namespace, and scans only the local name where it cannot change an earlier component. `accepts_suffix()` gives the verdict alone and allocates nothing.
 
 ```rust
 use iri_rs::Iri;

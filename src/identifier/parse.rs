@@ -8,7 +8,7 @@ use core::str::FromStr;
 use core::{ops::Deref, str};
 
 use crate::{
-    charset::Charset,
+    charset::{Ascii, Charset},
     error::{Reason, SyntaxError},
     form::Form,
     identifier::Identifier,
@@ -133,9 +133,9 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     }
 
     /// Parses `bytes` as UTF-8 and as the production of `C` and `F` at once, accepting what [`str::from_utf8`] and then
-    /// [`parse`](Identifier::parse) accept. Bytes that are all ASCII take no UTF-8 check, and in most texts the scan
-    /// that finds the components also finds them to be ASCII. Other bytes are checked as UTF-8 and then parsed, after
-    /// that scan, so where most texts hold characters beyond ASCII the two calls are faster.
+    /// [`parse`](Identifier::parse) accept. Bytes that are all ASCII take one scan and no UTF-8 check, because the scan
+    /// of a URI accepts no byte from `0x80` up. Other bytes are checked as UTF-8 and then parsed, after that scan, so
+    /// where most texts hold characters beyond ASCII the two calls are faster.
     ///
     /// ```
     /// use iri_rs::{Iri, error::Reason};
@@ -153,23 +153,21 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     /// Otherwise the error that `parse` of the text gives.
     #[inline]
     pub fn parse_bytes(bytes: &'a [u8]) -> Result<Identifier<&'a str, C, F>, SyntaxError> {
-        let layout = runtime::settled_uri::<F>(bytes);
-        if layout.is_none() && !bytes.is_ascii() {
-            return match str::from_utf8(bytes) {
+        match runtime::parse::<Ascii, F>(bytes) {
+            Ok(layout) => {
+                debug_assert!(bytes.is_ascii(), "the scan of a URI accepted a byte from 0x80 up");
+                // SAFETY: the scan of a URI rejects every byte from `0x80` up (`Reason::NotAscii`), so the bytes that it
+                // accepts are ASCII, which is UTF-8.
+                #[expect(unsafe_code, reason = "bytes that the scan of a URI accepts are ASCII")]
+                let text = unsafe { str::from_utf8_unchecked(bytes) };
+                // SAFETY: the scan of this text found the layout.
+                #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
+                Ok(unsafe { Identifier::scanned(text, layout) })
+            }
+            Err(_) => match str::from_utf8(bytes) {
                 Ok(text) => Identifier::parse(text),
                 Err(error) => Err(SyntaxError::new(error.valid_up_to(), Reason::InvalidUtf8)),
-            };
-        }
-        debug_assert!(bytes.is_ascii(), "the scan of a URI settled a byte from 0x80 up");
-        // SAFETY: the scan of a URI settles no text with a byte from `0x80` up, and where it settled nothing the bytes
-        // were tested just now, so they are ASCII, which is UTF-8.
-        #[expect(unsafe_code, reason = "bytes that the scan of a URI settles, or that a test found to be ASCII")]
-        let text = unsafe { str::from_utf8_unchecked(bytes) };
-        match layout {
-            // SAFETY: the scan of this text found the layout.
-            #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
-            Some(layout) => Ok(unsafe { Identifier::scanned(text, layout) }),
-            None => Identifier::parse(text),
+            },
         }
     }
 }
