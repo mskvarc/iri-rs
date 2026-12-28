@@ -261,12 +261,19 @@ fn same(text: Half, byte: u8) -> u64 {
     mask((vceqq_u8(text.0, byte), vceqq_u8(text.1, byte)))
 }
 
+/// `0xFF` for each digit `0` to `9`, and 0 for any other byte.
+#[inline]
+#[target_feature(enable = "neon")]
+fn digit_bytes(text: Half) -> Half {
+    let (zero, ten) = (vdupq_n_u8(b'0'), vdupq_n_u8(10));
+    (vcltq_u8(vsubq_u8(text.0, zero), ten), vcltq_u8(vsubq_u8(text.1, zero), ten))
+}
+
 /// The mask of the digits `0` to `9`.
 #[inline]
 #[target_feature(enable = "neon")]
 fn digits(text: Half) -> u64 {
-    let (zero, ten) = (vdupq_n_u8(b'0'), vdupq_n_u8(10));
-    mask((vcltq_u8(vsubq_u8(text.0, zero), ten), vcltq_u8(vsubq_u8(text.1, zero), ten)))
+    mask(digit_bytes(text))
 }
 
 /// The bitmap of a text from that of two halves, the second of which starts at `second` and may repeat bytes of the first.
@@ -328,7 +335,8 @@ fn equal(first: Half, last: Half, second: usize, byte: u8) -> u64 {
     )
 }
 
-/// The classes of [`TEXT`] with 1 added for each byte beyond ASCII, whose class is 0. The bit of no mark changes.
+/// The classes of [`PLAIN`] or [`TEXT`] with 1 added for each byte beyond ASCII, whose class is 0. The bit of no mark
+/// changes.
 #[inline]
 #[target_feature(enable = "neon")]
 fn settled(classes: Half, text: Half) -> Half {

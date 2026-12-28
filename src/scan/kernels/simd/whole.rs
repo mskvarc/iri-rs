@@ -38,7 +38,7 @@
 //! | `odd` | not 0 for the classes 0 and those with a mark of [`TEXT`] |
 //! | `doubtful` | whether a lead byte alone does not settle its character ([`PAIRS`]) |
 //! | `suspect` | whether a pair of [`PAIRS`] stands at the same place of two halves |
-//! | `same`, `digits` | the masks of one byte, and of the digits, in a half |
+//! | `same`, `digits`, `digit_bytes` | the masks of one byte and of the digits in a half, and `0xFF` for each digit |
 //! | `single`, `equal16`, `zeros16`, `marks16` | a text of 1 to 16 bytes, filled up, and masks of it |
 
 #[cfg(any(test, iri_rs_fuzzing))]
@@ -540,14 +540,33 @@ pub(crate) fn assert_ends<C: Charset>(text: &str, ends: Ends, name: &str) {
 /// Writes the scan of one level, whose functions run with `$features`, into the module that defines them.
 macro_rules! whole_scan {
     ($(#[$features:meta])*) => {
-        use crate::scan::{
-            class::{HEX, SCHEME},
-            kernels::{
-                Ends,
-                simd::{
-                    Tables,
-                    whole::{PLAIN, TEXT, authority, ends_in_ipv4, fault, first_unfit, first_word, hierarchical, is_authority, is_ipv6, is_urn, is_user_info, port, tiny},
+        use crate::{
+            charset::Unicode,
+            scan::{
+                class::{HEX, SCHEME},
+                kernels::{
+                    Ends,
+                    simd::{
+                        Tables,
+                        whole::{
+                            PLAIN,
+                            TEXT,
+                            authority,
+                            ends_in_ipv4,
+                            fault,
+                            first_unfit,
+                            first_word,
+                            hierarchical,
+                            is_authority,
+                            is_ipv6,
+                            is_urn,
+                            is_user_info,
+                            port,
+                            tiny,
+                        },
+                    },
                 },
+                runtime,
             },
         };
 
@@ -571,7 +590,7 @@ macro_rules! whole_scan {
             let start = scheme + 2;
             let (head, repeated) = head(text);
             let first = classify(head, &PLAIN);
-            let plain = plain_until(text, first);
+            let plain = plain_until::<U>(text, head, first);
             let mut stop = first_mark(marks(first), start, repeated);
             // Where the first 32 bytes hold no mark, `stop` is 32, and a `/` there is the first mark all the same.
             if plain == len && bytes.get(stop) == Some(&b'/') {
@@ -619,32 +638,36 @@ macro_rules! whole_scan {
             from + if marks == 0 { 32 } else { (marks.trailing_zeros() >> SHIFT) as usize }
         }
 
-        /// The length of a plain text. For another text of more than 64 bytes, an offset before which
-        /// every byte is plain, at least 64 bytes before its end, and 0 for a shorter one. `first` holds the classes of
-        /// `head`.
+        /// The length of a plain text. For another text of more than 64 bytes, the offset of its first byte that is not
+        /// plain, and 0 for a shorter one, where with `U` a character beyond ASCII that is surely a `ucschar` is plain too.
+        /// `first` holds the classes of `start`, the bytes that `head` gave.
         #[inline]
         $(#[$features])*
-        fn plain_until(text: AtLeast<'_, 17>, first: Half) -> usize {
+        fn plain_until<const U: bool>(text: AtLeast<'_, 17>, start: Half, first: Half) -> usize {
             let bytes = text.bytes();
             let len = bytes.len();
             if len <= 64 {
-                return if all(least(first, classify(tail(text), &PLAIN))) { len } else { 0 };
+                let end = tail(text);
+                let last = classify(end, &PLAIN);
+                let plain = all(least(first, last))
+                    || U && beyond_ascii(start, end) && all(least(settled(first, start), settled(last, end))) && !doubtful(start, end);
+                return if plain { len } else { 0 };
             }
             // SAFETY: the text has more than 64 bytes.
-            let second = unsafe { load(bytes, 32) };
-            let mut step = least(first, classify(second, &PLAIN));
+            let mut classes = (first, classify(unsafe { load(bytes, 32) }, &PLAIN));
             let mut from = 0;
-            while all(step) {
+            while all(least(classes.0, classes.1)) {
                 from += 64;
                 if from == len {
-                    break;
+                    return len;
                 }
                 // The last step ends where the text does.
                 from = from.min(len - 64);
                 // SAFETY: the text has more than 64 bytes, and `from` is at least 64 bytes before its end.
-                step = plain_step(unsafe { load64(bytes, from) });
+                let text = unsafe { load64(bytes, from) };
+                classes = (classify(text.0, &PLAIN), classify(text.1, &PLAIN));
             }
-            from
+            from + (!members(classes.0, classes.1, 32)).trailing_zeros() as usize
         }
 
         /// The smaller of the classes of each byte of two halves and its partner, which `all` finds not 0 where all 64 bytes
@@ -662,7 +685,7 @@ macro_rules! whole_scan {
             let bytes = text.bytes();
             let len = bytes.len();
             let (head, _) = head(text);
-            let plain = plain_until(text, classify(head, &PLAIN));
+            let plain = plain_until::<U>(text, head, classify(head, &PLAIN));
             if plain == len {
                 return Ends::new(scheme, scheme, len, len);
             }
@@ -680,7 +703,7 @@ macro_rules! whole_scan {
             }
             let (head, repeated) = head(text);
             let first = classify(head, &PLAIN);
-            let plain = plain_until(text, first);
+            let plain = plain_until::<U>(text, head, first);
             let marks = marks(first);
             let mut stop = first_mark(marks, 0, repeated);
             let mut scheme = 0;
@@ -730,6 +753,7 @@ macro_rules! whole_scan {
                 };
                 faults &= u64::MAX >> (64 - len);
             }
+            // Unlike in a longer text, no branch asks whether there are any. Half of all references have one.
             let (question, hash, percent) = delimiters(classes.0, classes.1, second);
             // The bit after the last byte, which a text of 64 bytes does not need: the searches then end at 64 by themselves.
             let end = 2 << (len - 1);
@@ -740,25 +764,29 @@ macro_rules! whole_scan {
                 let digits = hex_digits(first, last, second);
                 faults |= percent & !(digits >> 1 & digits >> 2);
             }
-            let slash = equal(first, last, second, b'/');
-            let colon = equal(first, last, second, b':');
-            let ends = slash | question | hash | end;
+            // The first `/` and the first `:` of the first 32 bytes, or 32 or more where they hold none.
+            let slash = (same(first, b'/').trailing_zeros() >> SHIFT) as usize;
+            let colon = (same(first, b':').trailing_zeros() >> SHIFT) as usize;
             let mut scheme = 0;
-            if colon & ends.wrapping_sub(1) & !ends != 0 {
-                let at = colon.trailing_zeros();
+            if colon < slash.min(path_end) {
                 let others = zeros(classify(first, &Tables::<SCHEME, false>::NIBBLES));
-                // `with_authority` looks for the marks in the first 32 bytes, so the authority has to start well before.
-                if at >= 13 || others.trailing_zeros() >> SHIFT != at || !bytes[0].is_ascii_alphabetic() {
+                // `with_authority` looks for the marks in the first 64 bytes, so the authority has to start well before.
+                if colon >= 13 || (others.trailing_zeros() >> SHIFT) as usize != colon || !bytes[0].is_ascii_alphabetic() {
                     return Ends::UNSETTLED;
                 }
-                scheme = at as usize + 1;
+                scheme = colon + 1;
+            } else if slash >= 32 && path_end > 32 && equal(first, last, second, b':') != 0 {
+                // A `:` further on may still end a scheme that breaks its rule.
+                return Ends::UNSETTLED;
             }
             let (mut start, mut stop, mut authority_end) = (scheme, scheme, scheme);
             if bytes[scheme..].starts_with(b"//") {
                 start += 2;
                 let from = u64::MAX << start;
-                authority_end = ((ends & from).trailing_zeros() as usize).min(len);
-                stop = (((colon | equal(first, last, second, b'@')) & from).trailing_zeros() as usize).min(authority_end);
+                let ends = (equal(first, last, second, b'/') | question | hash | end) & from;
+                let specials = (equal(first, last, second, b':') | equal(first, last, second, b'@')) & from;
+                authority_end = (ends.trailing_zeros() as usize).min(len);
+                stop = (specials.trailing_zeros() as usize).min(authority_end);
             }
             if faults != 0 || doubt {
                 let at = if faults == 0 { len } else { faults.trailing_zeros() as usize };
@@ -770,9 +798,9 @@ macro_rules! whole_scan {
             Ends::new(scheme, authority_end, path_end, query_end)
         }
 
-        /// The scan of a text of more than 16 bytes, of which the bytes before `plain` are plain. The scheme ends at
-        /// `scheme`, and the authority starts at `start`, or there is none where the two are equal. `stop` is the first
-        /// mark of [`PLAIN`] from `start`, or 32 bytes or more, or the length, where there is none before.
+        /// The scan of a text of more than 16 bytes, for which `plain_until` gave `plain`. The scheme ends at `scheme`, and
+        /// the authority starts at `start`, or there is none where the two are equal. `stop` is the first mark of [`PLAIN`]
+        /// from `start`, or 32 bytes or more, or the length, where there is none before.
         #[inline]
         $(#[$features])*
         fn marked_text<const U: bool>(bytes: &[u8], plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
@@ -780,7 +808,14 @@ macro_rules! whole_scan {
             if plain == len {
                 with_authority(bytes, scheme, start, len, len)
             } else if let Some(text) = AtLeast::new(bytes) {
-                beyond_64::<U>(text, plain, scheme, start, stop)
+                let byte = bytes[plain];
+                if matches!(byte, b'?' | b'#' | b'%') {
+                    beyond_64::<U>(text, plain, scheme, start, stop)
+                } else if U && byte >= 0x80 {
+                    beyond_ascii_and_64(text, plain, scheme, start, stop)
+                } else {
+                    outsider::<U>(bytes, scheme, start, stop, plain)
+                }
             } else {
                 up_to_64::<U>(bytes, scheme, start, stop)
             }
@@ -825,11 +860,24 @@ macro_rules! whole_scan {
                     Ends::UNSETTLED
                 };
             }
-            let marks = marks(classify(text, &PLAIN)) & u64::MAX << (start << SHIFT);
-            match authority::<SHIFT>(bytes, start, marks, path_end) {
-                0 => Ends::UNSETTLED,
-                end => Ends::new(scheme, end, path_end, query_end),
+            let (first, last, second) = first_64(bytes);
+            let from = u64::MAX << start;
+            let mut end = ((equal(first, last, second, b'/') & from).trailing_zeros() as usize).min(path_end);
+            if end < 64 {
+                let inside = from & !(u64::MAX << end);
+                let at_signs = equal(first, last, second, b'@') & inside;
+                let colons = equal(first, last, second, b':') & inside;
+                let digits = members(digit_bytes(first), digit_bytes(last), second);
+                if !is_authority(at_signs, colons, digits, inside) {
+                    return Ends::UNSETTLED;
+                }
+            } else {
+                let Ok(found) = runtime::authority::<Unicode>(bytes, start) else {
+                    return Ends::UNSETTLED;
+                };
+                end = found;
             }
+            Ends::new(scheme, end, path_end, query_end)
         }
 
         /// The first 64 bytes, or all of a shorter text of 16 bytes or more, as two halves and the offset of the second.
@@ -865,12 +913,12 @@ macro_rules! whole_scan {
             (outsiders, doubtful(text.0, text.1))
         }
 
-        /// The offset of the first byte that no component may hold, where no `?`, `#` or `%` of the two halves from `from`
-        /// comes before it. One bitmap then answers for a faulty text, and the scan needs none of the others.
+        /// The offset of the first byte of a text of up to 64 bytes that no component may hold, where no `?`, `#` or `%` comes
+        /// before it. One bitmap then answers for a faulty text, and the scan needs none of the others.
         #[inline]
         $(#[$features])*
-        fn first_outsider(bytes: &[u8], from: usize, classes: (Half, Half), second: usize) -> Option<usize> {
-            let at = from + members(odd(classes.0), odd(classes.1), second).trailing_zeros() as usize;
+        fn first_outsider(bytes: &[u8], classes: (Half, Half), second: usize) -> Option<usize> {
+            let at = members(odd(classes.0), odd(classes.1), second).trailing_zeros() as usize;
             bytes.get(at).is_some_and(|byte| !matches!(byte, b'?' | b'#' | b'%')).then_some(at)
         }
 
@@ -898,7 +946,7 @@ macro_rules! whole_scan {
                 if U && beyond_ascii(text.0, text.1) {
                     (faults, doubt) = outsiders(text, classes, second);
                     delimited = marked(classes.0, classes.1);
-                } else if let Some(at) = first_outsider(bytes, 0, classes, second) {
+                } else if let Some(at) = first_outsider(bytes, classes, second) {
                     return outsider::<U>(bytes, scheme, start, stop, at);
                 } else {
                     faults = !members(classes.0, classes.1, second);
@@ -960,8 +1008,6 @@ macro_rules! whole_scan {
                         let (outsiders, more) = outsiders(text, classes, 32);
                         (faults, doubt) = (outsiders, doubt | more);
                         delimited = marked(classes.0, classes.1);
-                    } else if from == plain && let Some(at) = first_outsider(bytes, from, classes, 32) {
-                        return outsider::<U>(bytes, scheme, start, stop, at);
                     } else {
                         faults = !members(classes.0, classes.1, 32);
                     }
@@ -1008,6 +1054,31 @@ macro_rules! whole_scan {
                 return doubted(bytes, scheme, start, stop, (path_end, query_end), len, true);
             }
             settle(bytes, scheme, start, stop, path_end, query_end)
+        }
+
+        /// [`beyond_64`] for an IRI whose first byte that is not plain is beyond ASCII. Most such texts hold no `?`, `#` or
+        /// `%`, and need no bitmaps then.
+        #[inline(never)]
+        $(#[$features])*
+        fn beyond_ascii_and_64(text: AtLeast<'_, 65>, plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
+            let bytes = text.bytes();
+            let len = bytes.len();
+            let (mut from, mut doubt) = (plain, false);
+            while from < len {
+                // SAFETY: the text has more than 64 bytes, and the load starts at least 64 bytes before its end.
+                let step = unsafe { load64(bytes, from.min(len - 64)) };
+                let first = settled(classify(step.0, &PLAIN), step.0);
+                let last = settled(classify(step.1, &PLAIN), step.1);
+                if !all(least(first, last)) {
+                    return beyond_64::<true>(text, plain, scheme, start, stop);
+                }
+                doubt |= doubtful(step.0, step.1);
+                from += 64;
+            }
+            if doubt {
+                return doubted(bytes, scheme, start, stop, (len, len), len, true);
+            }
+            settle(bytes, scheme, start, stop, len, len)
         }
 
         /// Whether every character beyond ASCII of a text of more than 16 bytes is surely a `ucschar`.

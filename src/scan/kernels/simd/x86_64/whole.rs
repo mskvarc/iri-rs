@@ -277,12 +277,19 @@ fn same(text: Half, byte: u8) -> u64 {
     top_bits(_mm256_cmpeq_epi8(text, _mm256_set1_epi8(byte.cast_signed())))
 }
 
+/// `0xFF` for each digit `0` to `9`, and 0 for any other byte.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn digit_bytes(text: Half) -> Half {
+    let value = _mm256_sub_epi8(text, _mm256_set1_epi8(b'0'.cast_signed()));
+    _mm256_cmpeq_epi8(_mm256_min_epu8(value, _mm256_set1_epi8(9)), value)
+}
+
 /// The mask of the digits `0` to `9`.
 #[inline]
 #[target_feature(enable = "avx2")]
 fn digits(text: Half) -> u64 {
-    let value = _mm256_sub_epi8(text, _mm256_set1_epi8(b'0'.cast_signed()));
-    top_bits(_mm256_cmpeq_epi8(_mm256_min_epu8(value, _mm256_set1_epi8(9)), value))
+    top_bits(digit_bytes(text))
 }
 
 /// The bitmaps of the marks of [`TEXT`]: `?` in bit 7, `#` in bit 5 and `%` in bit 3.
@@ -311,7 +318,8 @@ fn equal(first: Half, last: Half, second: usize, byte: u8) -> u64 {
     top_bits(_mm256_cmpeq_epi8(first, byte)) | top_bits(_mm256_cmpeq_epi8(last, byte)) << second
 }
 
-/// The classes of [`TEXT`] with 1 added for each byte beyond ASCII, whose class is 0. The bit of no mark changes.
+/// The classes of [`PLAIN`] or [`TEXT`] with 1 added for each byte beyond ASCII, whose class is 0. The bit of no mark
+/// changes.
 #[inline]
 #[target_feature(enable = "avx2")]
 fn settled(classes: Half, text: Half) -> Half {

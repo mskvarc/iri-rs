@@ -225,7 +225,7 @@ fn the_scan_takes_only_the_characters_of_an_iri() {
 }
 
 /// Every authority of up to 6 of a letter, a digit, `:` and `@`, with a path, a query or nothing after it, at the start of
-/// the text and where it ends at the offsets around 32.
+/// the text and where it ends at the offsets around 32 and 64.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_authorities() {
     for len in 0..=6 {
@@ -234,7 +234,7 @@ fn the_scan_agrees_with_the_scanner_on_authorities() {
             for end in ["", "/", "/a/path?a=b", "?a=b/c:d@e", "#a:80/b"] {
                 check_as::<Ascii, Full>(&format!("https://{authority}{end}"));
                 check_as::<Ascii, Reference>(&format!("//{authority}{end}"));
-                for filling in 18..=24 {
+                for filling in (18..=24).chain(50..=56) {
                     let filling = "f".repeat(filling);
                     check_as::<Ascii, Full>(&format!("https://{filling}{authority}{end}"));
                 }
@@ -321,6 +321,7 @@ fn the_scan_agrees_with_the_scanner_on_ip_literals() {
 /// literal by itself.
 #[test]
 fn a_path_after_an_ip_literal_may_start_with_two_slashes() {
+    let long = format!("/{}", "a/path/of/more/than/64/bytes/".repeat(3));
     for start in ["http://[::1]", "http://[2001:db8::7]:8080", "//[::1]", "a.long+scheme://[::1]:"] {
         for rest in [
             "//",
@@ -337,7 +338,14 @@ fn a_path_after_an_ip_literal_may_start_with_two_slashes() {
             "//%4",
             "//<",
         ] {
-            for tail in ["", "/a", "/a/path/of/more/than/16/bytes", "?a=b&c=d&e=f&g=h&i=j#a", "#a-fragment-of-many-bytes"] {
+            for tail in [
+                "",
+                "/a",
+                "/a/path/of/more/than/16/bytes",
+                "?a=b&c=d&e=f&g=h&i=j#a",
+                "#a-fragment-of-many-bytes",
+                &long,
+            ] {
                 check(&format!("{start}{rest}{tail}"));
             }
         }
@@ -348,6 +356,7 @@ fn a_path_after_an_ip_literal_may_start_with_two_slashes() {
 
 /// Every sequence of up to 5 pieces that a scan reads in a way of its own. Each is also tried with plain bytes before it,
 /// after its second piece or after its last, about as many as fill 16, 32 and 64 bytes, where the loads of the levels end.
+/// After the last piece they fill more than 64 bytes, so that what follows an IP literal is a long text by itself.
 /// Without optimisation the sequences have up to 4 pieces.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_every_sequence_of_pieces() {
@@ -378,10 +387,22 @@ fn the_scan_agrees_with_the_scanner_on_every_sequence_of_pieces() {
             text.extend((0..count).map(piece));
             assert_whole_agrees(&text);
             let len = text.len();
-            for (offset, before) in [0, 2, count].into_iter().flat_map(|before| [16_usize, 32, 64].map(|offset| (offset, before))) {
+            for (offset, before) in [
+                (16_usize, 0),
+                (32, 0),
+                (64, 0),
+                (16, 2),
+                (32, 2),
+                (64, 2),
+                (16, count),
+                (32, count),
+                (128, count),
+            ] {
                 text.clear();
                 for place in 0..=count {
                     if place == before {
+                        // What follows an IP literal or a port has to start with a delimiter.
+                        text.push_str(if place == count { "/" } else { "" });
                         text.extend(iter::repeat_n('f', offset.saturating_sub(len / 2)));
                     }
                     if place < count {
