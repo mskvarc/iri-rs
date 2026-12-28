@@ -8,7 +8,7 @@ use iri_rs::{
     form::{Full, Reference, Relative},
 };
 
-use iri_rs::fuzzing::kernels_agree;
+use iri_rs::fuzzing::{kernels_agree, whole_scan_agrees};
 
 use crate::{calls::FormCalls, parse::assert_const_agrees};
 
@@ -33,6 +33,9 @@ fn kernels_as<C: Charset, F: FormCalls>(text: &str) {
 /// table and SWAR kernels. The two return the same components or the same error, for the text as a full identifier and
 /// as a reference, and for the text without `http:` as a relative reference, each as an IRI and as a URI.
 ///
+/// Each of these texts, and the bytes made UTF-8 alone, also goes to the whole-text scan of every level that the host
+/// supports. A layout that it gives is that of `parse_const` and fits the text, which the accessors rely on.
+///
 /// The bytes themselves also go to the private kernels through the hidden `fuzzing` module of iri-rs: the first byte
 /// modulo 8 picks a class, and every kernel the host supports, from every start, returns what the table kernel returns.
 ///
@@ -50,11 +53,14 @@ pub fn kernels_any(data: &[u8]) {
         3 => format!("http://{body}@h/p"),
         _ => format!("http://{body}/p"),
     };
+    whole_scan_agrees(&text);
+    whole_scan_agrees(&body);
     kernels_as::<Unicode, Full>(&text);
     kernels_as::<Unicode, Reference>(&text);
     kernels_as::<Ascii, Full>(&text);
     kernels_as::<Ascii, Reference>(&text);
     if let Some(relative) = text.strip_prefix("http:") {
+        whole_scan_agrees(relative);
         kernels_as::<Unicode, Relative>(relative);
         kernels_as::<Ascii, Relative>(relative);
     }

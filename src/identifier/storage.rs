@@ -24,7 +24,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[inline]
     #[must_use]
     pub fn as_borrowed(&self) -> Identifier<&str, C, F> {
-        Identifier::from_raw(self.as_str(), self.layout)
+        Identifier::carried::<S>(self.as_str(), self.layout)
     }
 
     /// The identifier over its own `String`, with no copy when the storage already owns one. For a storage that does
@@ -44,7 +44,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     where
         S: Into<String>,
     {
-        Identifier::from_raw(self.text.into(), self.layout)
+        Identifier::carried::<S>(self.text.into(), self.layout)
     }
 
     /// The identifier over storage of type `T`, made from the storage with `From`. The layout is kept, so `T::from`
@@ -60,7 +60,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[inline]
     #[must_use]
     pub fn into_storage<T: From<S> + Deref<Target = str>>(self) -> Identifier<T, C, F> {
-        Identifier::from_raw(T::from(self.text), self.layout)
+        Identifier::carried::<S>(T::from(self.text), self.layout)
     }
 }
 

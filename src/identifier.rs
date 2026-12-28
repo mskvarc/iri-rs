@@ -16,8 +16,19 @@ use crate::{
     charset::Charset,
     component::{Authority, Fragment, Path, Query, Scheme},
     form::{Form, Full, Reference, Relative},
-    layout::{Layout, Parsed, start},
+    layout::{Fitting, Layout, Parsed, start},
+    stable::is_stable,
 };
+
+/// The component `$component` of the identifier `$self`, without a test of its bounds over a stable storage.
+macro_rules! component {
+    ($self:ident.$component:ident()) => {
+        match $self.fitting() {
+            Some(fitting) => fitting.$component(),
+            None => $self.parsed().$component(),
+        }
+    };
+}
 
 mod accepts_suffix;
 #[cfg(feature = "alloc")]
@@ -96,7 +107,9 @@ pub use crate::identifier::kind::ReferenceKind;
 pub struct Identifier<S, C: Charset, F: Form> {
     /// The text as written.
     text: S,
-    /// Where the components end.
+    /// Where the components end. Over a storage that [`is_stable`] the layout fits the text, as [`Layout::fits_text`]
+    /// tells, and the accessors rely on it. [`from_raw`](Identifier::from_raw) tests that, `carried` and `retyped` take
+    /// both fields from an identifier where it holds, the caller of `scanned` promises it, and the setters keep it.
     layout: Layout,
     /// The charset and the form, which hold no value.
     marker: PhantomData<fn() -> (C, F)>,
@@ -118,12 +131,27 @@ const fn production<C: Charset, F: Form>() -> Production {
 }
 
 impl<S, C: Charset, F: Form> Identifier<S, C, F> {
-    /// The identifier of `text`, whose layout a scan or an operation of this crate found.
+    /// The identifier of `text` with the layout that a scan of it found.
+    ///
+    /// # Safety
+    ///
+    /// Where the storage `S` is stable, `layout` fits `text`.
     #[inline]
-    const fn from_raw(text: S, layout: Layout) -> Identifier<S, C, F> {
+    #[expect(unsafe_code, reason = "a promise of the caller that the accessors rely on")]
+    const unsafe fn scanned(text: S, layout: Layout) -> Identifier<S, C, F> {
         Identifier {
             text,
             layout,
+            marker: PhantomData,
+        }
+    }
+
+    /// The same text and layout as an identifier of another charset or form.
+    #[inline]
+    fn retyped<D: Charset, G: Form>(self) -> Identifier<S, D, G> {
+        Identifier {
+            text: self.text,
+            layout: self.layout,
             marker: PhantomData,
         }
     }
@@ -138,7 +166,8 @@ impl<S, C: Charset, F: Form> Identifier<S, C, F> {
 #[cfg(feature = "alloc")]
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// The identifier of `text`, whose layout an operation of this crate wrote and which may be longer than the
-    /// operation's input. Panics when `text` is longer than 4 GiB, through [`check`].
+    /// operation's input. Panics when `text` is longer than 4 GiB, through [`check`]. It tests the layout, as
+    /// [`from_raw`](Identifier::from_raw) does.
     #[inline]
     fn written(text: S, layout: Layout) -> Identifier<S, C, F> {
         check(text.len());
@@ -147,11 +176,46 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
+    /// The identifier of `text`, whose layout an operation of this crate found. Over a stable storage the layout is tested
+    /// against the text, once, for all the accessors to come.
+    #[inline]
+    fn from_raw(text: S, layout: Layout) -> Identifier<S, C, F> {
+        let layout = if is_stable::<S>() { layout.fitted_to(&text) } else { layout };
+        Identifier {
+            text,
+            layout,
+            marker: PhantomData,
+        }
+    }
+
+    /// The identifier of `text`, a copy or a borrow of the text of an identifier over the storage `T` with the layout
+    /// `layout`. A stable `T` gave the same text to both, and the layout then fits this one too.
+    #[inline]
+    fn carried<T>(text: S, layout: Layout) -> Identifier<S, C, F> {
+        if !is_stable::<T>() {
+            return Identifier::from_raw(text, layout);
+        }
+        debug_assert!(!is_stable::<S>() || layout.fits_text(&text), "a stable storage keeps its text");
+        Identifier {
+            text,
+            layout,
+            marker: PhantomData,
+        }
+    }
+
     /// The text as written.
     #[inline]
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.text
+    }
+
+    /// The text with the layout that fits it, over a stable storage.
+    #[inline]
+    #[expect(unsafe_code, reason = "a layout that fits the text over a stable storage")]
+    fn fitting(&self) -> Option<Fitting<'_>> {
+        // SAFETY: over a stable storage the layout fits the text, as its field says, and the text is still the same.
+        is_stable::<S>().then(|| unsafe { Fitting::new(&self.text, self.layout) })
     }
 
     /// The text and the layout, which every operation reads.
@@ -167,28 +231,28 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[inline]
     #[must_use]
     pub fn authority(&self) -> Option<Authority<'_, C>> {
-        self.parsed().authority().map(Authority::new)
+        component!(self.authority()).map(Authority::new)
     }
 
     /// The path, which every identifier has, and which may be empty.
     #[inline]
     #[must_use]
     pub fn path(&self) -> Path<'_, C> {
-        Path::new(self.parsed().path())
+        Path::new(component!(self.path()))
     }
 
     /// The query, without its `?`, if there is one.
     #[inline]
     #[must_use]
     pub fn query(&self) -> Option<Query<'_, C>> {
-        self.parsed().query().map(Query::new)
+        component!(self.query()).map(Query::new)
     }
 
     /// The fragment, without its `#`, if there is one.
     #[inline]
     #[must_use]
     pub fn fragment(&self) -> Option<Fragment<'_, C>> {
-        self.parsed().fragment().map(Fragment::new)
+        component!(self.fragment()).map(Fragment::new)
     }
 }
 
@@ -217,7 +281,10 @@ impl<S: Deref<Target = str>, C: Charset> Identifier<S, C, Full> {
     pub fn scheme(&self) -> Scheme<'_> {
         // A full identifier has a scheme, so its end needs no test. An unchecked one without a scheme ends it at 0, and
         // no text reaches the wrapped end before that, so the slice is empty, as `Scheme::EMPTY` is.
-        Scheme::new(start(self.as_str(), self.layout.scheme_end().wrapping_sub(1)))
+        Scheme::new(match self.fitting() {
+            Some(fitting) => fitting.scheme_or_empty(),
+            None => start(self.as_str(), self.layout.scheme_end().wrapping_sub(1)),
+        })
     }
 }
 
@@ -226,7 +293,7 @@ impl<S: Deref<Target = str>, C: Charset> Identifier<S, C, Reference> {
     #[inline]
     #[must_use]
     pub fn scheme(&self) -> Option<Scheme<'_>> {
-        self.parsed().scheme().map(Scheme::new)
+        component!(self.scheme()).map(Scheme::new)
     }
 }
 

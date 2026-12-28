@@ -72,7 +72,9 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[inline]
     pub fn parse(text: S) -> Result<Identifier<S, C, F>, SyntaxError> {
         match runtime::parse::<C, F>(text.as_bytes()) {
-            Ok(layout) => Ok(Identifier::from_raw(text, layout)),
+            // SAFETY: the scan of this text found the layout, and a stable storage gave it the same text.
+            #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
+            Ok(layout) => Ok(unsafe { Identifier::scanned(text, layout) }),
             Err(error) => Err(error),
         }
     }
@@ -123,7 +125,9 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     #[inline]
     pub const fn parse_const(text: &'a str) -> Result<Identifier<&'a str, C, F>, SyntaxError> {
         match constant::scan::<C, F, Checked>(text) {
-            Ok(layout) => Ok(Identifier::from_raw(text, layout)),
+            // SAFETY: the scan of this text found the layout, and a stable storage gave it the same text.
+            #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
+            Ok(layout) => Ok(unsafe { Identifier::scanned(text, layout) }),
             Err(error) => Err(error),
         }
     }
@@ -162,7 +166,9 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
         #[expect(unsafe_code, reason = "bytes that the scan of a URI settles, or that a test found to be ASCII")]
         let text = unsafe { str::from_utf8_unchecked(bytes) };
         match layout {
-            Some(layout) => Ok(Identifier::from_raw(text, layout)),
+            // SAFETY: the scan of this text found the layout.
+            #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
+            Some(layout) => Ok(unsafe { Identifier::scanned(text, layout) }),
             None => Identifier::parse(text),
         }
     }
@@ -205,7 +211,9 @@ impl<C: Charset, F: Form> TryFrom<String> for Identifier<String, C, F> {
     #[inline]
     fn try_from(text: String) -> Result<Identifier<String, C, F>, ParseError<String>> {
         match runtime::parse::<C, F>(text.as_bytes()) {
-            Ok(layout) => Ok(Identifier::from_raw(text, layout)),
+            // SAFETY: the scan of this text found the layout, and a stable storage gave it the same text.
+            #[expect(unsafe_code, reason = "the layout of a scan fits its text")]
+            Ok(layout) => Ok(unsafe { Identifier::scanned(text, layout) }),
             Err(error) => Err(ParseError::new(text, production::<C, F>(), error)),
         }
     }

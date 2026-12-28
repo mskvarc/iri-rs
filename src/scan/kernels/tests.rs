@@ -5,11 +5,15 @@ use crate::{
         class::{DIGIT, HEX, PATH, QUERY, REG_NAME, SCHEME, SEGMENT, USER_INFO},
         kernels::{
             assert_agree,
+            assert_whole_agrees,
             runtime,
             scalar::{swar, table},
         },
     },
-    testing::every_combination,
+    testing::{
+        corpus::{CORPUS, FULL_INPUTS},
+        every_combination,
+    },
 };
 
 /// Every kernel over the class `K` from `start` of `bytes`, SWAR, the dispatched one and each of the target's own,
@@ -49,6 +53,14 @@ fn kernels_agree_with_the_table() {
         HEX => check::<HEX>(bytes, 0),
         _ => check::<DIGIT>(bytes, 0),
     });
+}
+
+/// The whole-text scan answers for the inputs that every test shares as the scanner does, on each target.
+#[test]
+fn the_whole_text_scan_agrees_on_the_corpus() {
+    for text in CORPUS.iter().chain(FULL_INPUTS) {
+        assert_whole_agrees(text);
+    }
 }
 
 /// Writes proptests of 50,000 cases each, 200,000 in all, so that they run in parallel. Each case checks every class,

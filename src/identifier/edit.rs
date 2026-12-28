@@ -23,8 +23,9 @@ use crate::{
 /// Replaces the bytes of `text` in `range` with `first` and then `second`, in place. The buffer grows by no more than
 /// the result needs. Returns `false`, with `text` unchanged, when `range` does not fall on character boundaries of
 /// `text`, which no layout of this crate gives. Panics, through [`check`], before it writes when the result would be
-/// longer than 4 GiB.
-fn splice(text: &mut String, range: Range<usize>, first: &str, second: &str) -> bool {
+/// longer than 4 GiB. Before it writes, it makes `layout` that of no component, which fits every text, so that not even a
+/// panic in between could leave one that does not. The caller writes the new one.
+fn splice(text: &mut String, layout: &mut Layout, range: Range<usize>, first: &str, second: &str) -> bool {
     let Range { start, end } = range;
     if start > end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
         return false;
@@ -32,6 +33,7 @@ fn splice(text: &mut String, range: Range<usize>, first: &str, second: &str) -> 
     check((text.len() - (end - start)).saturating_add(first.len()).saturating_add(second.len()));
     let grown = (first.len() + second.len()).saturating_sub(end - start);
     text.reserve_exact(grown);
+    *layout = Layout::new(0, 0, 0, 0);
     if end == text.len() {
         // Nothing follows, as for the last component, so the new text is appended.
         text.truncate(start);
@@ -127,9 +129,10 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
         let context = Context::of(old.scheme().as_ref(), old.authority().as_ref());
         let guard = guard(context, path.as_str());
         let start = old.authority_end();
-        if splice(text, start..old.path_end(), guard, path.as_str()) {
+        if splice(text, layout, start..old.path_end(), guard, path.as_str()) {
             let path_end = start + guard.len() + path.as_str().len();
-            *layout = Layout::new(old.scheme_end(), start, path_end, path_end + old.query_end().saturating_sub(old.path_end()));
+            let query_end = path_end + old.query_end().saturating_sub(old.path_end());
+            *layout = Layout::new(old.scheme_end(), start, path_end, query_end).fitted_to(text);
         } else {
             let composed = Identifier::compose(Parts { path, ..self.parts() });
             *self = composed;
@@ -155,13 +158,13 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
         let start = old.path_end();
         let written = match query {
             // The `?` of a query already there stays.
-            Some(query) if old.query().is_some() => splice(text, start + 1..old.query_end(), "", query.as_str()),
-            Some(query) => splice(text, start..old.query_end(), "?", query.as_str()),
-            None => splice(text, start..old.query_end(), "", ""),
+            Some(query) if old.query().is_some() => splice(text, layout, start + 1..old.query_end(), "", query.as_str()),
+            Some(query) => splice(text, layout, start..old.query_end(), "?", query.as_str()),
+            None => splice(text, layout, start..old.query_end(), "", ""),
         };
         if written {
             let query_end = start + query.map_or(0, |query| query.as_str().len() + 1);
-            *layout = Layout::new(old.scheme_end(), old.authority_end(), start, query_end);
+            *layout = Layout::new(old.scheme_end(), old.authority_end(), start, query_end).fitted_to(text);
         } else {
             let composed = Identifier::compose(Parts { query, ..self.parts() });
             *self = composed;
@@ -183,12 +186,15 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
     /// When the identifier would grow past 4 GiB, which `parse` rejects. The identifier is then unchanged.
     pub fn set_fragment(&mut self, fragment: Option<Fragment<'_, C>>) {
         let Identifier { text, layout, .. } = self;
-        let end = text.len();
+        let old = *layout;
+        let removed = old.query_end()..text.len();
         let written = match fragment {
-            Some(fragment) => splice(text, layout.query_end()..end, "#", fragment.as_str()),
-            None => splice(text, layout.query_end()..end, "", ""),
+            Some(fragment) => splice(text, layout, removed, "#", fragment.as_str()),
+            None => splice(text, layout, removed, "", ""),
         };
-        if !written {
+        if written {
+            *layout = old.fitted_to(text);
+        } else {
             let composed = Identifier::compose(Parts { fragment, ..self.parts() });
             *self = composed;
         }

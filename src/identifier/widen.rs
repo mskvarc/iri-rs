@@ -19,8 +19,7 @@ use crate::{
 impl<S, F: Form> From<Identifier<S, Ascii, F>> for Identifier<S, Unicode, F> {
     #[inline]
     fn from(identifier: Identifier<S, Ascii, F>) -> Identifier<S, Unicode, F> {
-        let (text, layout) = identifier.into_raw();
-        Identifier::from_raw(text, layout)
+        identifier.retyped()
     }
 }
 
@@ -28,8 +27,7 @@ impl<S, F: Form> From<Identifier<S, Ascii, F>> for Identifier<S, Unicode, F> {
 impl<S, C: Charset> From<Identifier<S, C, Full>> for Identifier<S, C, Reference> {
     #[inline]
     fn from(identifier: Identifier<S, C, Full>) -> Identifier<S, C, Reference> {
-        let (text, layout) = identifier.into_raw();
-        Identifier::from_raw(text, layout)
+        identifier.retyped()
     }
 }
 
@@ -37,7 +35,6 @@ impl<S, C: Charset> From<Identifier<S, C, Full>> for Identifier<S, C, Reference>
 impl<S, C: Charset> From<Identifier<S, C, Relative>> for Identifier<S, C, Reference> {
     #[inline]
     fn from(identifier: Identifier<S, C, Relative>) -> Identifier<S, C, Reference> {
-        let (text, layout) = identifier.into_raw();
-        Identifier::from_raw(text, layout)
+        identifier.retyped()
     }
 }

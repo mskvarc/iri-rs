@@ -38,3 +38,11 @@ pub(crate) fn assert_agree<const K: u8>(bytes: &[u8], start: usize) {
     assert_eq!(onward::<K, false>(bytes, start), start, "the kernel onward of a URI");
     assert_eq!(onward::<K, true>(bytes, start), start, "the kernel onward of an IRI");
 }
+
+/// Checks that the whole-text scan leaves `text` to the scanner.
+#[cfg(any(test, iri_rs_fuzzing))]
+#[track_caller]
+pub(crate) fn assert_whole_agrees(text: &str) {
+    assert_eq!(whole::<false>(text.as_bytes()), Ends::UNSETTLED);
+    assert_eq!(whole::<true>(text.as_bytes()), Ends::UNSETTLED);
+}

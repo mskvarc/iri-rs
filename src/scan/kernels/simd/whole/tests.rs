@@ -9,7 +9,7 @@ use crate::{
     scan::{
         Checked,
         constant,
-        kernels::{Ends, simd::whole::is_ipv6, whole},
+        kernels::{Ends, assert_whole_agrees, simd::whole::is_ipv6, whole},
         runtime,
     },
     testing::config,
@@ -31,8 +31,9 @@ fn check_as<C: Charset, F: Form>(text: &str) {
     );
 }
 
-/// [`check_as`] for each charset and form.
+/// [`check_as`] for each charset and form, and the scan of each level by itself.
 fn check(text: &str) {
+    assert_whole_agrees(text);
     check_as::<Unicode, Full>(text);
     check_as::<Unicode, Reference>(text);
     check_as::<Unicode, Relative>(text);
@@ -132,7 +133,7 @@ fn the_scan_agrees_with_the_scanner_at_every_byte() {
             for byte in (0..0x80).step_by(if at % 8 == 0 || bytes.len() < 40 { 1 } else { 5 }) {
                 bytes[at] = byte;
                 let text = str::from_utf8(&bytes).unwrap();
-                check_as::<Unicode, Reference>(text);
+                assert_whole_agrees(text);
                 check_as::<Ascii, Full>(text);
             }
             bytes[at] = before;
@@ -164,7 +165,7 @@ fn the_scan_agrees_with_the_scanner_on_two_delimiters() {
                     let before = (bytes[first], bytes[second]);
                     for pair in PAIRS {
                         (bytes[first], bytes[second]) = pair;
-                        check_as::<Unicode, Reference>(str::from_utf8(&bytes).unwrap());
+                        assert_whole_agrees(str::from_utf8(&bytes).unwrap());
                     }
                     (bytes[first], bytes[second]) = before;
                 }
@@ -183,8 +184,10 @@ fn the_scan_takes_only_the_characters_of_an_iri() {
     };
     for (index, character) in ('\u{80}'..=char::MAX).filter(near_a_bound).enumerate() {
         let filling = "a".repeat(index % 70);
-        check_as::<Unicode, Full>(&format!("http://h/{filling}{character}b"));
-        check_as::<Unicode, Full>(&format!("http://h/?{filling}{character}bcdefgh"));
+        for text in [format!("http://h/{filling}{character}b"), format!("http://h/?{filling}{character}bcdefgh")] {
+            assert_whole_agrees(&text);
+            check_as::<Unicode, Full>(&text);
+        }
     }
 }
 

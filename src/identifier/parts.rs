@@ -10,7 +10,7 @@ use crate::{
     component::{Authority, Fragment, Path, Query, Scheme},
     form::Form,
     identifier::Identifier,
-    layout::Parsed,
+    layout::Fitting,
     parts::Parts,
 };
 #[cfg(feature = "alloc")]
@@ -19,16 +19,18 @@ use crate::{
     layout::{Layout, check, total},
 };
 
-/// The components of `parsed`.
-#[inline]
-fn split<C: Charset, F: Form>(parsed: Parsed<'_>) -> Parts<'_, C, F> {
-    Parts {
-        scheme: F::scheme_from_option(parsed.scheme().map(Scheme::new)),
-        authority: parsed.authority().map(Authority::new),
-        path: Path::new(parsed.path()),
-        query: parsed.query().map(Query::new),
-        fragment: parsed.fragment().map(Fragment::new),
-    }
+/// The components of `$text`, a [`Parsed`](crate::layout::Parsed) or a [`Fitting`].
+macro_rules! split {
+    ($text:expr) => {{
+        let text = $text;
+        Parts {
+            scheme: F::scheme_from_option(text.scheme().map(Scheme::new)),
+            authority: text.authority().map(Authority::new),
+            path: Path::new(text.path()),
+            query: text.query().map(Query::new),
+            fragment: text.fragment().map(Fragment::new),
+        }
+    }};
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -44,7 +46,11 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[inline]
     #[must_use]
     pub fn parts(&self) -> Parts<'_, C, F> {
-        split(self.parsed())
+        if let Some(fitting) = self.fitting() {
+            split!(fitting)
+        } else {
+            split!(self.parsed())
+        }
     }
 }
 
@@ -63,7 +69,10 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     #[must_use]
     pub fn into_parts(self) -> Parts<'a, C, F> {
         let (text, layout) = self.into_raw();
-        split(Parsed { text, layout })
+        // SAFETY: `&str` is a stable storage, so the layout of the identifier fits its text.
+        #[expect(unsafe_code, reason = "a layout that fits the text over a stable storage")]
+        let fitting = unsafe { Fitting::new(text, layout) };
+        split!(fitting)
     }
 }
 

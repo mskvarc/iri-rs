@@ -37,6 +37,12 @@
 //! | `suspect` | whether a pair of [`PAIRS`] stands at the same place of two halves |
 //! | `single`, `equal16`, `zeros16` | a text of 1 to 16 bytes, filled up, and masks of it |
 
+#[cfg(any(test, iri_rs_fuzzing))]
+use crate::{
+    charset::Charset,
+    form::Reference,
+    scan::{Checked, constant},
+};
 use crate::{
     charset::Unicode,
     scan::{
@@ -417,6 +423,20 @@ pub(crate) const fn is_ipv6(colons: u64, digits: u64, len: u32) -> bool {
         && doubles & doubles.wrapping_sub(1) == 0
         && singles & first_and_last == 0
         && if doubles == 0 { groups == 8 } else { groups <= 7 }
+}
+
+/// Checks `ends`, what the scan `name` gave for `text` as a reference of `C`, against the scanner of constant evaluation,
+/// which has no such scan. A layout is that of the scanner and fits the text, and a fault has its offset.
+#[cfg(any(test, iri_rs_fuzzing))]
+#[track_caller]
+pub(crate) fn assert_ends<C: Charset>(text: &str, ends: Ends, name: &str) {
+    let expected = constant::scan::<C, Reference, Checked>(text);
+    if let Some(layout) = ends.layout() {
+        assert_eq!(expected, Ok(layout), "{name} of {text:?}");
+        assert!(layout.fits_text(text), "{name} of {text:?} gave {layout:?}, which does not fit");
+    } else if let Some((_, at, _)) = ends.fault() {
+        assert_eq!(expected.map_err(|error| error.offset()), Err(at), "{name} of {text:?}");
+    }
 }
 
 /// Writes the scan of one level, whose functions run with `$features`, into the module that defines them.

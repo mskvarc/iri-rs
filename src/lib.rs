@@ -80,6 +80,7 @@ mod parts;
 mod reads_as_text;
 mod scan;
 mod search;
+mod stable;
 #[cfg(test)]
 mod testing;
 mod word;

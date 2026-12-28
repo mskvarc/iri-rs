@@ -482,3 +482,84 @@ proptest::proptest! {
         every_bytes(&bytes);
     }
 }
+
+/// The layout that `parse_unchecked` finds fits any text, over every string of up to 5 of these characters: each delimiter,
+/// a letter, and a character of each length.
+#[test]
+fn an_unchecked_layout_fits_every_text() {
+    const CHARACTERS: [char; 8] = [':', '/', '?', '#', 'a', '\u{e9}', '\u{4e2d}', '\u{1f600}'];
+    for len in 0..=if cfg!(miri) { 2 } else { 5 } {
+        for number in 0..CHARACTERS.len().pow(len) {
+            let text: String = (0..len).map(|place| CHARACTERS[number / 8_usize.pow(place) % 8]).collect();
+            let full = Identifier::<&str, Unicode, Full>::parse_unchecked(&text);
+            let reference = Identifier::<&str, Unicode, Reference>::parse_unchecked(&text);
+            let relative = Identifier::<&str, Unicode, Relative>::parse_unchecked(&text);
+            for layout in [full.layout, reference.layout, relative.layout] {
+                assert!(layout.fits_text(&text), "{layout:?} on {text:?}");
+            }
+            assert_eq!(full.layout, reference.layout, "{text:?}");
+        }
+    }
+}
+
+/// A storage that converts into another text than the one it derefs to.
+#[cfg(feature = "alloc")]
+struct Changing {
+    /// What `deref` gives.
+    text: &'static str,
+    /// What the conversions give.
+    converted: &'static str,
+}
+
+#[cfg(feature = "alloc")]
+impl Deref for Changing {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl From<Changing> for String {
+    fn from(storage: Changing) -> String {
+        String::from(storage.converted)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl From<Changing> for &'static str {
+    fn from(storage: Changing) -> &'static str {
+        storage.converted
+    }
+}
+
+/// The accessors over a string type of the standard library take their slices without a test. So a layout that comes from
+/// a storage of another kind is tested when it enters one, here against a text that it was not found in.
+#[cfg(feature = "alloc")]
+#[test]
+fn a_layout_is_tested_on_the_way_into_a_standard_string_type() {
+    const TEXTS: [&str; 7] = [
+        "http://a/b?q#f",
+        "",
+        "a:\u{e9}",
+        "\u{1f600}\u{1f600}\u{1f600}\u{1f600}",
+        "s://\u{4e2d}\u{4e2d}/\u{4e2d}?\u{4e2d}#",
+        "abcdefghijklmnop",
+        "x:\u{e9}\u{e9}\u{e9}/?#",
+    ];
+    for text in TEXTS {
+        for converted in TEXTS {
+            let changing = || Identifier::<Changing, Unicode, Full>::parse_unchecked(Changing { text, converted });
+            let owned = changing().into_owned();
+            let stored = changing().into_storage::<String>();
+            let borrowed = changing().into_storage::<&'static str>();
+            assert_eq!((owned.as_str(), stored.as_str(), borrowed.as_str()), (converted, converted, converted));
+            for layout in [owned.layout, stored.layout, borrowed.layout] {
+                assert!(layout.fits_text(converted), "{layout:?} of {text:?} on {converted:?}");
+            }
+            assert_eq!(components(&owned), components(&borrowed));
+            assert_eq!(components(&stored), components(&borrowed));
+        }
+    }
+}

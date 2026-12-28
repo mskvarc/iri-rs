@@ -2,8 +2,9 @@
 //! with its layout, which every operation reads.
 //!
 //! All slicing of an identifier's text goes through the ranges here. Every boundary is the offset of an ASCII delimiter
-//! or of an end of the text, and each slice is taken after a test of its bounds, by `str::get` or by [`part`] and
-//! [`start`], so no layout, even a wrong one, can make an accessor panic or read outside the text.
+//! or of an end of the text. [`Parsed`] tests the bounds of each slice, by `str::get` or by [`part`] and [`start`], so no
+//! layout, even a wrong one, can make an accessor panic or read outside the text. [`Fitting`] is the proof that a layout
+//! fits its text, and tests nothing more.
 
 use core::ops::Range;
 #[cfg(any(feature = "alloc", test))]
@@ -129,6 +130,35 @@ impl Layout {
                 moved(query, kept, rest_query),
             ],
         }
+    }
+
+    /// Whether the layout fits `text`: its ends are in order and inside the text, no end and no start of a component but the
+    /// fragment splits a character, and the delimiters that the ranges leave out are there. The scan of a text gives such a
+    /// layout, and so do the operations.
+    #[inline]
+    pub(crate) fn fits_text(&self, text: &str) -> bool {
+        let [scheme_end, authority_end, path_end, query_end] = self.ends.map(|end| end as usize);
+        // A character starts after each ASCII byte.
+        let is_ascii = |at: usize| text.as_bytes().get(at).is_some_and(u8::is_ascii);
+        scheme_end <= authority_end
+            && authority_end <= path_end
+            && path_end <= query_end
+            && is_boundary(text, query_end)
+            && (path_end == query_end || is_ascii(path_end))
+            && (scheme_end == 0 || is_ascii(scheme_end - 1))
+            && (scheme_end == authority_end
+                || scheme_end + 2 <= authority_end && is_ascii(scheme_end) && is_ascii(scheme_end + 1) && is_boundary(text, authority_end))
+    }
+
+    /// The layout itself where it fits `text`, and otherwise one that does: a path alone, or nothing in a text past 4 GiB,
+    /// whose length no end reaches. No operation gives a layout that does not fit.
+    #[inline]
+    pub(crate) fn fitted_to(self, text: &str) -> Layout {
+        if self.fits_text(text) {
+            return self;
+        }
+        let end = if fits(text.len()) { text.len() } else { 0 };
+        Layout::new(0, 0, end, end)
     }
 
     /// One past the `:` of the scheme, or 0 without a scheme.
@@ -300,6 +330,91 @@ impl<'a> Parsed<'a> {
     #[inline]
     pub(crate) fn authority_part(self) -> &'a str {
         self.get(self.layout.scheme_end()..self.layout.authority_end())
+    }
+}
+
+/// A text and a layout that [`fits`](Layout::fits_text) it, from which the components are taken without a test. Only
+/// [`new`](Fitting::new) makes one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fitting<'a> {
+    /// The text as written.
+    text: &'a str,
+    /// Where its components end.
+    layout: Layout,
+}
+
+impl<'a> Fitting<'a> {
+    /// `text` with its layout.
+    ///
+    /// # Safety
+    ///
+    /// `layout` fits `text`, as [`Layout::fits_text`] tells.
+    #[inline]
+    #[expect(unsafe_code, reason = "a promise of the caller that the slices rely on")]
+    pub(crate) unsafe fn new(text: &'a str, layout: Layout) -> Fitting<'a> {
+        debug_assert!(layout.fits_text(text), "the caller gives a layout that fits the text");
+        Fitting { text, layout }
+    }
+
+    /// The part of the text at `range`.
+    ///
+    /// # Safety
+    ///
+    /// `range` is that of the scheme, the authority, the path or the query of the layout.
+    #[inline]
+    #[expect(unsafe_code, reason = "a slice at the ends of a layout that fits the text")]
+    unsafe fn slice(self, range: Range<usize>) -> &'a str {
+        // SAFETY: the layout fits the text, so the ends of these components are in order, inside the text and between
+        // characters.
+        unsafe { self.text.get_unchecked(range) }
+    }
+
+    /// The scheme, without its `:`.
+    #[inline]
+    #[expect(unsafe_code, reason = "a slice at the ends of a layout that fits the text")]
+    pub(crate) fn scheme(self) -> Option<&'a str> {
+        // SAFETY: this is the range of the scheme.
+        self.layout.scheme().map(|range| unsafe { self.slice(range) })
+    }
+
+    /// The scheme, without its `:`, or the empty text where there is none.
+    #[inline]
+    #[expect(unsafe_code, reason = "a slice at the ends of a layout that fits the text")]
+    pub(crate) fn scheme_or_empty(self) -> &'a str {
+        // SAFETY: this is the range of the scheme, or an empty one at the start of the text.
+        unsafe { self.slice(0..self.layout.scheme_end().saturating_sub(1)) }
+    }
+
+    /// The authority, without its `//`.
+    #[inline]
+    #[expect(unsafe_code, reason = "a slice at the ends of a layout that fits the text")]
+    pub(crate) fn authority(self) -> Option<&'a str> {
+        // SAFETY: this is the range of the authority.
+        self.layout.authority().map(|range| unsafe { self.slice(range) })
+    }
+
+    /// The path.
+    #[inline]
+    #[expect(unsafe_code, reason = "a slice at the ends of a layout that fits the text")]
+    pub(crate) fn path(self) -> &'a str {
+        // SAFETY: this is the range of the path.
+        unsafe { self.slice(self.layout.path()) }
+    }
+
+    /// The query, without its `?`.
+    #[inline]
+    #[expect(unsafe_code, reason = "a slice at the ends of a layout that fits the text")]
+    pub(crate) fn query(self) -> Option<&'a str> {
+        // SAFETY: this is the range of the query.
+        self.layout.query().map(|range| unsafe { self.slice(range) })
+    }
+
+    /// The fragment, without its `#`. Its start is tested, because the layout of an unchecked text past 4 GiB cannot name
+    /// it.
+    #[inline]
+    pub(crate) fn fragment(self) -> Option<&'a str> {
+        let hash = self.layout.query_end();
+        (hash < self.text.len()).then(|| self.text.get(hash + 1..).unwrap_or_default())
     }
 }
 

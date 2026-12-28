@@ -19,7 +19,7 @@ mod whole;
 mod x86_64;
 
 #[cfg(any(test, iri_rs_fuzzing))]
-pub(crate) use crate::scan::kernels::simd::dispatch::assert_agree;
+pub(crate) use crate::scan::kernels::simd::dispatch::{assert_agree, assert_whole_agrees};
 pub(crate) use crate::scan::kernels::simd::dispatch::{onward, runtime, whole};
 use crate::scan::{class::CLASS, kernels::simd::beyond::run_classes};
 

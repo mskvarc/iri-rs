@@ -73,11 +73,10 @@ impl<S: Deref<Target = str>, C: Charset> Identifier<S, C, Reference> {
     /// ```
     #[must_use]
     pub fn classify(self) -> ReferenceKind<S, C> {
-        let (text, layout) = self.into_raw();
-        if layout.has_scheme() {
-            ReferenceKind::Full(Identifier::from_raw(text, layout))
+        if self.layout.has_scheme() {
+            ReferenceKind::Full(self.retyped())
         } else {
-            ReferenceKind::Relative(Identifier::from_raw(text, layout))
+            ReferenceKind::Relative(self.retyped())
         }
     }
 
@@ -99,7 +98,7 @@ impl<S: Deref<Target = str>, C: Charset> Identifier<S, C, Reference> {
     /// ```
     #[must_use]
     pub fn as_full(&self) -> Option<Identifier<&str, C, Full>> {
-        self.layout.has_scheme().then(|| Identifier::from_raw(self.as_str(), self.layout))
+        self.layout.has_scheme().then(|| Identifier::carried::<S>(self.as_str(), self.layout))
     }
 }
 

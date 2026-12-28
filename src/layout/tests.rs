@@ -1,6 +1,6 @@
+use crate::layout::{Fitting, Layout, Parsed, fits};
 #[cfg(feature = "alloc")]
 use crate::layout::{LONGEST, check, total};
-use crate::layout::{Layout, Parsed, fits};
 
 #[test]
 fn ranges_follow_the_encoding() {
@@ -80,4 +80,53 @@ fn a_sum_of_lengths_that_overflows_never_fits() {
     assert_eq!(total([usize::MAX >> 1, usize::MAX >> 1, 2]), usize::MAX);
     assert!(!fits(total([usize::MAX, 1])));
     assert!(!fits(usize::MAX));
+}
+
+/// Texts with a character of each length beside each delimiter, and none at all.
+const TEXTS: [&str; 7] = ["", "a:", "\u{e9}", "s://\u{e9}/", "a:?\u{1f600}#", "\u{4e2d}#?", "://\u{e9}?"];
+
+/// Every layout with ends up to 2 past the end of each text. Where one fits, the components of [`Fitting`], which tests
+/// nothing, are those of [`Parsed`], which tests each slice, and every slice exists.
+#[test]
+fn a_layout_that_fits_needs_no_test() {
+    let mut fitting = 0;
+    for text in TEXTS {
+        let ends = || 0..=text.len() + 2;
+        for scheme_end in ends() {
+            for authority_end in ends() {
+                for (path_end, query_end) in ends().flat_map(|path_end| ends().map(move |query_end| (path_end, query_end))) {
+                    let layout = Layout::new(scheme_end, authority_end, path_end, query_end);
+                    let fitted = layout.fitted_to(text);
+                    assert!(fitted.fits_text(text), "{fitted:?} on {text:?}");
+                    if !layout.fits_text(text) {
+                        continue;
+                    }
+                    fitting += 1;
+                    assert_eq!(fitted, layout);
+                    for range in [layout.scheme(), layout.authority(), Some(layout.path()), layout.query()].into_iter().flatten() {
+                        assert!(text.get(range.clone()).is_some(), "{range:?} of {layout:?} on {text:?}");
+                    }
+                    let parsed = Parsed { text, layout };
+                    #[expect(unsafe_code, reason = "the layout was tested just now")]
+                    // SAFETY: `fits_text` holds.
+                    let proven = unsafe { Fitting::new(text, layout) };
+                    assert_eq!(
+                        (proven.scheme(), proven.authority(), proven.path(), proven.query(), proven.fragment()),
+                        (parsed.scheme(), parsed.authority(), parsed.path(), parsed.query(), parsed.fragment()),
+                        "{layout:?} on {text:?}"
+                    );
+                    assert_eq!(proven.scheme_or_empty(), parsed.scheme().unwrap_or_default());
+                }
+            }
+        }
+    }
+    assert!(fitting > 50, "only {fitting} layouts fit");
+}
+
+/// A text past 4 GiB that is not checked has saturated ends, which can lie inside a character or before a component that
+/// starts later. The saturated layout is tried on a short text here.
+#[test]
+fn a_saturated_layout_gives_way() {
+    let saturated = Layout::new(usize::MAX, usize::MAX, usize::MAX, usize::MAX);
+    assert_eq!(saturated.fitted_to("a:\u{e9}"), Layout::new(0, 0, 4, 4));
 }

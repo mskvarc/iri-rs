@@ -5,8 +5,6 @@
 
 #[cfg(target_arch = "aarch64")]
 use crate::scan::kernels::simd::aarch64;
-#[cfg(any(test, iri_rs_fuzzing))]
-use crate::scan::kernels::simd::beyond::assert_onward;
 #[cfg(target_arch = "x86_64")]
 use crate::scan::kernels::simd::x86_64;
 use crate::scan::{
@@ -15,6 +13,11 @@ use crate::scan::{
         Ends,
         scalar::{LONG_FROM, short},
     },
+};
+#[cfg(any(test, iri_rs_fuzzing))]
+use crate::{
+    charset::{Ascii, Unicode},
+    scan::kernels::simd::{beyond::assert_onward, whole::assert_ends},
 };
 #[cfg(all(target_arch = "x86_64", feature = "std"))]
 use core::sync::atomic::{AtomicU8, Ordering};
@@ -191,6 +194,31 @@ pub(crate) fn assert_agree<const K: u8>(bytes: &[u8], start: usize) {
     assert_onward::<K, true>(bytes, start, onward::<K, true>(bytes, start), "the kernel onward");
     #[cfg(target_arch = "x86_64")]
     assert_x86_64_agree::<K>(bytes, start, expected);
+}
+
+/// Checks what the whole-text scan of every level that the CPU has gives for `text`, as an IRI and as a URI, against the
+/// scanner. `unsafe` code relies on the layouts of the scan, so a new level belongs in here before anything calls it.
+#[cfg(any(test, iri_rs_fuzzing))]
+#[track_caller]
+pub(crate) fn assert_whole_agrees(text: &str) {
+    if !(1..=Ends::LONGEST).contains(&text.len()) {
+        return;
+    }
+    let bytes = text.as_bytes();
+    assert_ends::<Unicode>(text, whole::<true>(bytes), "the dispatched scan");
+    assert_ends::<Ascii>(text, whole::<false>(bytes), "the dispatched scan");
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("bmi1")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("lzcnt")
+        && std::is_x86_feature_detected!("popcnt")
+    {
+        // SAFETY: every feature of the scan was detected just now.
+        assert_ends::<Unicode>(text, unsafe { x86_64::whole::whole::<true>(bytes) }, "the AVX2 scan");
+        // SAFETY: every feature of the scan was detected just now.
+        assert_ends::<Ascii>(text, unsafe { x86_64::whole::whole::<false>(bytes) }, "the AVX2 scan");
+    }
 }
 
 /// Checks each `x86_64` kernel the CPU has, whichever the dispatcher picks, against the table's answer `expected`.

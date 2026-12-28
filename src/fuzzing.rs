@@ -5,6 +5,7 @@ use crate::scan::{
     class::{DIGIT, HEX, PATH, QUERY, REG_NAME, SCHEME, SEGMENT, USER_INFO},
     kernels::{
         assert_agree,
+        assert_whole_agrees,
         runtime,
         scalar::{swar, table},
     },
@@ -38,4 +39,14 @@ pub fn kernels_agree(selector: u8, bytes: &[u8]) {
             _ => check::<DIGIT>(bytes, start),
         }
     }
+}
+
+/// Checks the whole-text scan of every level that the host supports against the scanner of constant evaluation, on `text`
+/// as an IRI and as a URI: a layout is that of the scanner and fits the text, and a fault lies where the scanner finds it.
+///
+/// # Panics
+///
+/// When the two disagree, or a layout does not fit.
+pub fn whole_scan_agrees(text: &str) {
+    assert_whole_agrees(text);
 }
