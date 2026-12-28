@@ -5,6 +5,8 @@
 //! alignment steps of the `memchr` behind `str::find`, cost more than the scan itself. A word test finds every match in
 //! eight bytes at once, and the last word overlaps the one before it, so no byte loop runs from 8 bytes up.
 
+#[cfg(feature = "alloc")]
+use crate::lanes::{Lanes, WIDTH};
 use crate::word::{HIGH, ONES, word};
 
 /// The length from which a search calls `memchr`, whose vector loop wins on longer texts.
@@ -25,12 +27,18 @@ const fn equal(word: u64, needle: u8) -> u64 {
 /// The little-endian word of the bytes of `bytes`, fewer than 8, with zeros above them.
 #[cfg(any(feature = "alloc", test))]
 #[inline]
-fn short_word(bytes: &[u8]) -> u64 {
+pub(crate) fn short_word(bytes: &[u8]) -> u64 {
     bytes.iter().enumerate().fold(0, |word, (at, &byte)| word | u64::from(byte) << (8 * at))
 }
 
+/// The longest texts that [`same`] compares in steps of 16 bytes, on `aarch64`. The `memcmp` of common `x86_64` systems
+/// takes 32 bytes per step and is faster from 33 bytes up, call included (measured).
+#[cfg(feature = "alloc")]
+const STEPS: usize = 8 * WIDTH;
+
 /// Whether `a` and `b`, two texts or their bytes, are equal. Up to 32 bytes they are compared as overlapping words, or
-/// two overlapping halves of one, without the call of `memcmp` that `==` on slices makes.
+/// two overlapping halves of one, and up to [`STEPS`] bytes in steps of 16, without the call of `memcmp` that `==` on
+/// slices makes.
 #[cfg(any(feature = "alloc", test))]
 #[inline]
 pub(crate) fn same(a: impl AsRef<[u8]>, b: impl AsRef<[u8]>) -> bool {
@@ -40,6 +48,10 @@ pub(crate) fn same(a: impl AsRef<[u8]>, b: impl AsRef<[u8]>) -> bool {
         return false;
     }
     if len > 32 {
+        #[cfg(feature = "alloc")]
+        if cfg!(target_arch = "aarch64") && len <= STEPS {
+            return same_steps(a, b);
+        }
         return a == b;
     }
     if len > 16 {
@@ -56,28 +68,50 @@ pub(crate) fn same(a: impl AsRef<[u8]>, b: impl AsRef<[u8]>) -> bool {
     short_word(a) == short_word(b)
 }
 
-/// The length of the longest common prefix of `a` and `b`, eight bytes per step. The lowest differing byte of two words
-/// is the lowest set byte of their exclusive or, and the last word overlaps bytes already known to be equal.
-#[cfg(any(feature = "alloc", test))]
+/// Whether `a` and `b`, of one length of 16 bytes or more, are equal, 16 bytes per step. It has no early exit, because
+/// most texts of one length that are compared are the same.
+#[cfg(feature = "alloc")]
+#[inline]
+fn same_steps(a: &[u8], b: &[u8]) -> bool {
+    let last = a.len().saturating_sub(WIDTH);
+    let mut same = Lanes::at(a, last).same(Lanes::at(b, last));
+    let mut at = 0;
+    while at < last {
+        same = same.and(Lanes::at(a, at).same(Lanes::at(b, at)));
+        at += WIDTH;
+    }
+    same.all()
+}
+
+/// The length of the longest common prefix of `a` and `b`, 16 bytes per step from 16 bytes up, and eight on shorter
+/// texts. The last step overlaps bytes already known to be equal.
+#[cfg(feature = "alloc")]
 #[inline]
 pub(crate) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     let len = a.len().min(b.len());
+    if len >= WIDTH {
+        let last = len - WIDTH;
+        let mut at = 0;
+        loop {
+            let from = at.min(last);
+            if let Some(place) = Lanes::at(a, from).differing(Lanes::at(b, from)).next() {
+                return from + place;
+            }
+            if at >= last {
+                return len;
+            }
+            at += WIDTH;
+        }
+    }
     if len < 8 {
         return a.iter().zip(b).take_while(|(x, y)| x == y).count();
     }
-    let mut at = 0;
-    while at + 8 <= len {
-        let differ = word(a, at) ^ word(b, at);
-        if differ != 0 {
-            return at + (differ.trailing_zeros() / 8) as usize;
-        }
-        at += 8;
+    // The lowest differing byte of two words is the lowest set byte of their exclusive or.
+    let place = |at: usize| (word(a, at) ^ word(b, at)).trailing_zeros() as usize / 8;
+    match place(0) {
+        8 => len - 8 + place(len - 8),
+        first => first,
     }
-    if at == len {
-        return len;
-    }
-    let differ = word(a, len - 8) ^ word(b, len - 8);
-    if differ == 0 { len } else { len - 8 + (differ.trailing_zeros() / 8) as usize }
 }
 
 /// How many bytes of `bytes` are `needle`, eight per step. A multiply adds up the one bit per matching byte.
@@ -164,14 +198,14 @@ pub(crate) fn rfind(bytes: &[u8], needle: u8) -> Option<usize> {
     if len < 8 {
         return bytes.iter().rposition(|&byte| byte == needle);
     }
+    #[cfg(feature = "alloc")]
+    if len >= WIDTH {
+        return rfind_long(bytes, needle);
+    }
     // The last word comes first, so a match near the end, as the start of a last segment is, costs no call.
     let mask = equal(word(bytes, len - 8), needle);
     if mask != 0 {
         return Some(len - 8 + 7 - (mask.leading_zeros() / 8) as usize);
-    }
-    #[cfg(feature = "alloc")]
-    if len >= LONG {
-        return memchr::memrchr(needle, bytes.get(..len - 8).unwrap_or_default());
     }
     let mut end = len - 8;
     while end >= 8 {
@@ -187,6 +221,23 @@ pub(crate) fn rfind(bytes: &[u8], needle: u8) -> Option<usize> {
     // The first word overlaps bytes already searched, which hold no match.
     let mask = equal(word(bytes, 0), needle);
     (mask != 0).then(|| 7 - (mask.leading_zeros() / 8) as usize)
+}
+
+/// The offset of the last `needle` in `bytes`, 16 at least. Its last 32 bytes come first, 16 per step, and `memrchr`
+/// searches what comes before them.
+#[cfg(feature = "alloc")]
+#[inline]
+fn rfind_long(bytes: &[u8], needle: u8) -> Option<usize> {
+    let mut from = bytes.len() - WIDTH;
+    if let Some(at) = Lanes::at(bytes, from).equal(needle).last() {
+        return Some(from + at);
+    }
+    // Two steps, of which the second may overlap the first, whose bytes hold no match.
+    from = from.saturating_sub(WIDTH);
+    if let Some(at) = Lanes::at(bytes, from).equal(needle).last() {
+        return Some(from + at);
+    }
+    memchr::memrchr(needle, bytes.get(..from).unwrap_or_default())
 }
 
 /// Whether `bytes` holds `needle`.
@@ -224,43 +275,6 @@ pub(crate) fn holds<const N: usize>(bytes: &[u8], needles: [u8; N]) -> [bool; N]
         }
     }
     masks.map(|mask| mask != 0)
-}
-
-/// Calls `hit` with the offset of each `needle` in `bytes`, in order, until it returns `true`. Returns whether it did.
-#[cfg(any(feature = "alloc", test))]
-#[inline]
-pub(crate) fn any_at(bytes: &[u8], needle: u8, mut hit: impl FnMut(usize) -> bool) -> bool {
-    let len = bytes.len();
-    #[cfg(feature = "alloc")]
-    if len >= LONG {
-        return memchr::memchr_iter(needle, bytes).any(hit);
-    }
-    let mut each = |base: usize, mut mask: u64| {
-        while mask != 0 {
-            if hit(base + (mask.trailing_zeros() / 8) as usize) {
-                return true;
-            }
-            mask &= mask - 1;
-        }
-        false
-    };
-    if len < 8 {
-        // The mask keeps the bytes of the text and drops the zeros above them.
-        return len > 0 && each(0, equal(short_word(bytes), needle) & (u64::MAX >> (8 * (8 - len))));
-    }
-    let mut at = 0;
-    while at + 8 <= len {
-        if each(at, equal(word(bytes, at), needle)) {
-            return true;
-        }
-        at += 8;
-    }
-    if at == len {
-        return false;
-    }
-    // The last word overlaps bytes already searched: the shift drops them.
-    let seen = 8 - (len - at);
-    each(len - 8, equal(word(bytes, len - 8), needle) >> (8 * seen) << (8 * seen))
 }
 
 #[cfg(test)]

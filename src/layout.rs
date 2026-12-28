@@ -106,11 +106,29 @@ impl Layout {
         }
     }
 
-    /// The layout of the same text after `by` bytes are written before it, each end saturated at `u32::MAX`.
+    /// The layout of the first `kept` bytes of a text with this layout followed by a reference with the layout `rest`,
+    /// where `kept` is 0 or one of the four ends here, and the reference has no component that lies before it.
+    ///
+    /// A component of the reference ends `kept` bytes later than in the reference. One that the reference lacks ends at
+    /// 0 there, and here at its end in the kept part, or at `kept` where that comes first. The sums wrap only where the
+    /// text is longer than a layout describes, which [`check`] stops.
     #[cfg(feature = "alloc")]
     #[inline]
-    pub(crate) const fn shifted(&self, by: usize) -> Layout {
-        Layout::new(self.scheme_end() + by, self.authority_end() + by, self.path_end() + by, self.query_end() + by)
+    pub(crate) const fn followed_by(&self, rest: Layout, kept: usize) -> Layout {
+        const fn moved(own: u32, kept: u32, rest: u32) -> u32 {
+            (if own < kept { own } else { kept }).wrapping_add(rest)
+        }
+
+        let kept = low(kept);
+        let ([scheme, authority, path, query], [rest_scheme, rest_authority, rest_path, rest_query]) = (self.ends, rest.ends);
+        Layout {
+            ends: [
+                moved(scheme, kept, rest_scheme),
+                moved(authority, kept, rest_authority),
+                moved(path, kept, rest_path),
+                moved(query, kept, rest_query),
+            ],
+        }
     }
 
     /// One past the `:` of the scheme, or 0 without a scheme.
@@ -180,13 +198,6 @@ impl Layout {
         } else {
             None
         }
-    }
-
-    /// Everything before the fragment's `#`, or the whole text of `len` bytes.
-    #[cfg(feature = "alloc")]
-    #[inline]
-    pub(crate) const fn before_fragment(&self, len: usize) -> usize {
-        if self.query_end() < len { self.query_end() } else { len }
     }
 }
 

@@ -2,6 +2,8 @@
 
 use alloc::string::String;
 
+use crate::append::append;
+
 /// Where a dot-segment removal or a resolution writes: a buffer that grows at its end, can be cut back, and takes the
 /// path guard. What it holds is always text: whole `&str` writes, cut back only to just before a `/` or to the start of
 /// the path.
@@ -27,7 +29,7 @@ pub(crate) trait Sink {
 impl Sink for String {
     #[inline]
     fn push_str(&mut self, text: &str) {
-        String::push_str(self, text);
+        append(self, text);
     }
 
     #[inline]

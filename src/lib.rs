@@ -62,6 +62,8 @@ extern crate alloc;
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
+#[cfg(feature = "alloc")]
+mod append;
 pub mod charset;
 pub mod component;
 pub mod error;
@@ -70,6 +72,8 @@ pub mod form;
 #[doc(hidden)]
 pub mod fuzzing;
 mod identifier;
+#[cfg(feature = "alloc")]
+mod lanes;
 mod layout;
 mod literal;
 mod parts;

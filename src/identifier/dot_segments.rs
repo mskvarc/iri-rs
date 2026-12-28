@@ -4,7 +4,10 @@
 //! Both removals keep empty segments, so `//a` stays apart from `/a`, and run in time linear in the path. Neither
 //! guards a first segment that holds a `:`, because the callers that drop the context write the guard.
 
-use crate::search;
+use crate::{
+    lanes::{Lanes, WIDTH},
+    search,
+};
 
 mod climbs;
 mod sink;
@@ -14,23 +17,50 @@ pub(crate) use crate::identifier::dot_segments::{
     sink::{Sink, Stack},
 };
 
-/// Whether the `.` at `dot` in `bytes` starts a `.` or `..` segment.
+/// Whether the segment that starts at `start` in `path` is `.` or `..`.
 #[inline]
-fn starts_dot_segment(bytes: &[u8], dot: usize) -> bool {
-    if dot > 0 && bytes.get(dot - 1) != Some(&b'/') {
-        return false;
-    }
-    let rest = bytes.get(dot + 1..).unwrap_or_default();
-    let rest = rest.strip_prefix(b".").unwrap_or(rest);
-    rest.first().is_none_or(|&byte| byte == b'/')
+fn is_dot_segment(path: &[u8], start: usize) -> bool {
+    let rest = path.get(start..).unwrap_or_default();
+    matches!(rest, [b'.'] | [b'.', b'/', ..] | [b'.', b'.'] | [b'.', b'.', b'/', ..])
 }
 
-/// Whether `path` holds a `.` or `..` segment. Dots inside a segment, as in `n.html`, `.well-known` and `a..b`, do not
-/// count. [`search::any_at`] finds the dots a word at a time, and the segment boundary around each is checked.
+/// The offset of the first `.` or `..` segment of `path`. Dots inside a segment, as in `n.html`, `.well-known` and
+/// `a..b`, do not count.
+///
+/// Every dot segment but one at the start follows a `/`, so 16 bytes per step are searched for a `/` with a `.` after
+/// it, and the few that there are get the exact test.
+#[inline]
+pub(crate) fn first_dot_segment(path: &[u8]) -> Option<usize> {
+    if is_dot_segment(path, 0) {
+        return Some(0);
+    }
+    if path.len() < WIDTH {
+        return Lanes::short(path)
+            .slash_dot()
+            .places()
+            .map(|slash| slash + 1)
+            .find(|&start| is_dot_segment(path, start));
+    }
+    let last = path.len() - WIDTH;
+    let mut at = 0;
+    loop {
+        // A step starts at the last byte of the one before it, so every pair of neighbours lies in one step.
+        let from = at.min(last);
+        let mut starts = Lanes::at(path, from).slash_dot().places().map(|slash| from + slash + 1);
+        if let Some(start) = starts.find(|&start| is_dot_segment(path, start)) {
+            return Some(start);
+        }
+        if at >= last {
+            return None;
+        }
+        at += WIDTH - 1;
+    }
+}
+
+/// Whether `path` holds a `.` or `..` segment.
 #[inline]
 pub(crate) fn has_dot_segments(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    search::any_at(bytes, b'.', |dot| starts_dot_segment(bytes, dot))
+    first_dot_segment(path.as_bytes()).is_some()
 }
 
 /// Removes the last segment and the `/` before it from what `out` holds past `floor`.
@@ -45,18 +75,6 @@ fn pop_segment(out: &mut impl Sink, floor: usize) {
     out.truncate(cut);
 }
 
-/// The first segment of `input`, with its leading `/` if it has one, and the rest.
-#[inline]
-fn first_segment(input: &str) -> (&str, &str) {
-    let from = usize::from(input.starts_with('/'));
-    let end = input
-        .as_bytes()
-        .get(from..)
-        .and_then(|rest| search::find(rest, b'/'))
-        .map_or(input.len(), |slash| from + slash);
-    input.split_at_checked(end).unwrap_or((input, ""))
-}
-
 /// Appends `path` to `out` with its dot segments removed, as RFC 3986 section 5.2.4 removes them in resolution. The
 /// output is the stack that steps 2C and 2D cut back, never below the length `out` had on entry. A `..` with nothing
 /// left to climb over is spent, and a path that ends in a dot segment keeps a trailing `/`.
@@ -65,122 +83,88 @@ pub(crate) fn remove_for_resolution(path: &str, out: &mut impl Sink) {
     remove(path, out, floor);
 }
 
+/// The leading `.` and `..` segments of a reference applied to a directory, by [`climb_directory`].
+pub(crate) struct Climb<'a> {
+    /// How many bytes of the directory are kept, without the `/` after them.
+    pub(crate) kept: usize,
+    /// The rest of the reference, which starts with no dot segment.
+    pub(crate) rest: &'a str,
+    /// Whether the directory is empty, or its first segment or one dropped from it starts with a `.`, and the merge
+    /// cannot be read from the two others.
+    pub(crate) dots: bool,
+}
+
 /// Applies the leading `.` and `..` segments of `reference` to `directory` without writing either.
 ///
 /// RFC 3986 section 5.2.3 merges `directory`, which ends with `/`, and `reference`, which does not start with `/`.
 /// Section 5.2.4 then meets each leading `./` of the reference as `/./`, which it drops, and each `../` as `/../`,
 /// which drops the last segment of the directory. Applied here to the directory as a slice, they leave the merge as the
-/// first `kept` bytes of `directory`, then `/`, then the returned rest of the reference, which starts with no dot
-/// segment. A directory that had dot segments of its own would have to lose them first, so the caller passes one
-/// without.
+/// first `kept` bytes of `directory`, then `/`, then the rest of the reference.
+///
+/// A directory that had dot segments of its own would have to lose them first. The result tells whether one can be
+/// among the segments dropped, and the caller looks for one in the bytes kept.
 #[inline]
-pub(crate) fn climb_directory<'a>(directory: &str, reference: &'a str) -> (usize, &'a str) {
+pub(crate) fn climb_directory<'a>(directory: &str, reference: &'a str) -> Climb<'a> {
     let mut kept = directory.len().saturating_sub(1);
+    let mut dots = directory.as_bytes().first().is_none_or(|&byte| byte == b'.');
     let mut input = reference;
     loop {
-        let (climbs, rest) = if let Some(rest) = input.strip_prefix("../") {
-            (true, rest)
-        } else if let Some(rest) = input.strip_prefix("./") {
-            (false, rest)
-        } else if input == ".." {
-            (true, "")
-        } else if input == "." {
-            (false, "")
-        } else {
-            return (kept, input);
+        let (climbs, rest) = match input.as_bytes() {
+            [b'.', b'.', b'/', ..] => (true, input.get(3..)),
+            [b'.', b'/', ..] => (false, input.get(2..)),
+            [b'.', b'.'] => (true, None),
+            [b'.'] => (false, None),
+            _ => return Climb { kept, rest: input, dots },
         };
+        input = rest.unwrap_or_default();
         if climbs {
             let within = directory.as_bytes().get(..kept).unwrap_or_default();
-            kept = search::rfind(within, b'/').unwrap_or(0);
+            let slash = search::rfind(within, b'/');
+            dots |= within.get(slash.map_or(0, |slash| slash + 1)) == Some(&b'.');
+            kept = slash.unwrap_or(0);
         }
-        input = rest;
     }
 }
 
-/// Appends the merge of `directory` and `reference` to `out` with its dot segments removed, as RFC 3986 section 5.2.4
-/// removes them from the concatenation of the two, without writing that concatenation. `directory` is empty, or ends
-/// with `/` and holds dot segments: where it holds none, [`climb_directory`] serves. `reference` does not start with
-/// `/`.
-pub(crate) fn remove_merged(directory: &str, reference: &str, out: &mut impl Sink) {
-    let floor = out.len();
-    if directory.is_empty() {
-        remove(reference, out, floor);
-        return;
-    }
-    remove(directory, out, floor);
-    if !out.as_bytes().get(floor..).unwrap_or_default().ends_with(b"/") {
-        remove(reference, out, floor);
-        return;
-    }
-    // `.` and `./` leave the directory as it is.
-    if reference == "." || reference == "./" {
-        return;
-    }
-    out.truncate(out.len() - 1);
-    let input = if reference.starts_with("./") || reference.starts_with("../") || reference == "." || reference == ".." {
-        let dots = if reference.starts_with("..") { 2 } else { 1 };
-        if dots == 2 {
-            pop_segment(out, floor);
-        }
-        let rest = reference.get(dots..).unwrap_or_default();
-        if rest.is_empty() { "/" } else { rest }
-    } else {
-        let (segment, rest) = reference.split_at(search::find(reference.as_bytes(), b'/').unwrap_or(reference.len()));
-        out.push_str("/");
-        out.push_str(segment);
-        rest
-    };
-    remove(input, out, floor);
-}
-
-/// The loop of RFC 3986 section 5.2.4 over `path`, appending to `out` and cutting it back never below `floor`. The
-/// first byte of the input decides which steps can apply, so a plain segment costs one or two byte tests before it
-/// moves.
+/// Appends `path` to `out` with its dot segments removed, as RFC 3986 section 5.2.4 removes them, never cutting back
+/// what `out` holds before `floor`. What it holds from there on is empty or ends with a `/`, and `path` goes on with it.
+#[inline]
 pub(crate) fn remove(path: &str, out: &mut impl Sink, floor: usize) {
-    let mut input = path;
-    while let Some(&first) = input.as_bytes().first() {
-        let bytes = input.as_bytes();
-        if first == b'.' {
-            match (bytes.get(1), bytes.get(2)) {
-                // Step 2D: `.` or `..` alone.
-                (None, _) | (Some(b'.'), None) => return,
-                // Step 2A: `./` or `../`.
-                (Some(b'/'), _) => {
-                    input = input.get(2..).unwrap_or_default();
-                    continue;
-                }
-                (Some(b'.'), Some(b'/')) => {
-                    input = input.get(3..).unwrap_or_default();
-                    continue;
-                }
-                _ => {}
-            }
-        } else if first == b'/' && bytes.get(1) == Some(&b'.') {
-            match (bytes.get(2), bytes.get(3)) {
-                // Step 2B: `/.` alone or `/./`.
-                (None, _) => input = "/",
-                (Some(b'/'), _) => input = input.get(2..).unwrap_or_default(),
-                // Step 2C: `/..` alone or `/../`, which also remove the last segment written.
-                (Some(b'.'), None) => {
-                    input = "/";
-                    pop_segment(out, floor);
-                }
-                (Some(b'.'), Some(b'/')) => {
-                    input = input.get(3..).unwrap_or_default();
-                    pop_segment(out, floor);
-                }
-                _ => {
-                    let (segment, rest) = first_segment(input);
-                    out.push_str(segment);
-                    input = rest;
+    let first = first_dot_segment(path.as_bytes());
+    let (run, rest) = first.and_then(|first| path.split_at_checked(first)).unwrap_or((path, ""));
+    out.push_str(run);
+    remove_from(rest, out, floor);
+}
+
+/// What [`remove`] does with the rest of a path from its first dot segment on, `rest`, once `out` holds what comes
+/// before it. An empty `rest` changes nothing.
+///
+/// The text between two dot segments moves as a whole. Section 5.2.4 takes the `/` before a dot segment off its input
+/// and puts it back as the start of the rest. Here it stays in the output, and the rest is read from after the `/` that
+/// ends the dot segment.
+pub(crate) fn remove_from(rest: &str, out: &mut impl Sink, floor: usize) {
+    let mut rest = rest;
+    while !rest.is_empty() {
+        let climbs = rest.starts_with("..");
+        rest = rest.get(2 + usize::from(climbs)..).unwrap_or_default();
+        // With nothing written, the dot segment starts the path, and steps 2A and 2D drop it with the `/` after it.
+        if climbs && out.len() > floor {
+            // Step 2C. The `/` that ends the output stays, and the segment before it goes. Where that was the first of
+            // a path that starts without a `/`, the rest starts with one.
+            let written = out.as_bytes().get(floor..out.len() - 1).unwrap_or_default();
+            match search::rfind(written, b'/') {
+                Some(slash) => out.truncate(floor + slash + 1),
+                None if written.is_empty() => {}
+                None => {
+                    out.truncate(floor);
+                    out.push_str("/");
                 }
             }
-            continue;
         }
-        // Step 2E: the first segment, with its leading `/` if it has one.
-        let (segment, rest) = first_segment(input);
-        out.push_str(segment);
-        input = rest;
+        let next = first_dot_segment(rest.as_bytes()).unwrap_or(rest.len());
+        let (run, segment) = rest.split_at_checked(next).unwrap_or((rest, ""));
+        out.push_str(run);
+        rest = segment;
     }
 }
 

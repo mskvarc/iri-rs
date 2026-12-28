@@ -1,4 +1,7 @@
-use std::string::String;
+use std::{
+    panic::{self, AssertUnwindSafe},
+    string::String,
+};
 
 use proptest::{bool::ANY, collection, prelude::Strategy, sample::select};
 
@@ -6,6 +9,7 @@ use crate::{
     charset::Unicode,
     form::{Full, Reference, Relative},
     identifier::{Identifier, resolve::Base, rfc8141::is_urn},
+    layout::fits,
     testing::{
         self,
         components,
@@ -347,6 +351,65 @@ fn resolution_matches_the_rfc_on_the_corpus() {
         for reference in CORPUS.iter().chain(FULL_INPUTS).chain(RELATIVE_INPUTS) {
             agrees_with_the_rfc(base, reference);
         }
+    }
+}
+
+#[test]
+fn resolution_matches_the_rfc_at_every_length() {
+    // The copy and the search work in steps of 16 bytes, so a dot segment, a plain dot and the end of each part come at
+    // every place of a step.
+    let longest = if cfg!(miri) { 3 } else { 40 };
+    for base_len in 0..longest {
+        let segment = "b".repeat(base_len);
+        for base in [
+            std::format!("http://h/{segment}/c?q"),
+            std::format!("http://h/{segment}/.x/c"),
+            std::format!("http://h/{segment}/./c"),
+            std::format!("http://{segment}#f"),
+            std::format!("foo:{segment}/c"),
+        ] {
+            for len in 0..longest {
+                let segment = "g".repeat(len);
+                for reference in [
+                    std::format!("{segment}?/../q"),
+                    std::format!("{segment}/../h#f"),
+                    std::format!("{segment}/.h/i"),
+                    std::format!("../{segment}/."),
+                    std::format!("../../{segment}"),
+                    std::format!("/{segment}/..//h"),
+                    std::format!("//{segment}/./h"),
+                    std::format!("foo:{segment}/../h"),
+                ] {
+                    agrees_with_the_rfc(&base, &reference);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+#[ignore = "allocates about 8 GiB"]
+fn only_the_result_has_to_fit_4_gib() {
+    let base = Identifier::<&str, Unicode, Full>::parse("http://example.org/").unwrap();
+    let long = |before: &str, count: usize, after: &str| [before, &"b".repeat(count), after].concat();
+    // The dot segments take these below 4 GiB.
+    for before in ["/", ""] {
+        let text = long(before, (1 << 32) - 20, "/../c?q#f");
+        let reference = Identifier::<&str, Unicode, Reference>::parse(&text).unwrap();
+        assert!(!fits(base.as_str().len() + text.len() - before.len()));
+        let resolved = reference.resolve_against(&base);
+        let expected = Identifier::<&str, Unicode, Full>::parse("http://example.org/c?q#f").unwrap();
+        assert_eq!(resolved, expected);
+        assert_eq!(components(&resolved), components(&expected));
+    }
+    // These stay too long without theirs.
+    for before in ["/a/../", "a/../"] {
+        let text = long(before, (1 << 32) - 10, "");
+        let reference = Identifier::<&str, Unicode, Reference>::parse(&text).unwrap();
+        let payload = panic::catch_unwind(AssertUnwindSafe(|| reference.resolve_against(&base).as_str().len())).unwrap_err();
+        let message = payload.downcast_ref::<&'static str>().copied();
+        assert_eq!(message, Some("an identifier longer than 4 GiB has no layout"));
     }
 }
 

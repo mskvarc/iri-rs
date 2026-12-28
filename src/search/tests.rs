@@ -1,6 +1,8 @@
 use std::vec::Vec;
 
-use crate::search::{self, any_at, before, common_prefix, contains, count, find, rfind, same};
+#[cfg(feature = "alloc")]
+use crate::search::common_prefix;
+use crate::search::{self, before, contains, count, find, rfind, same};
 
 /// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each set of up to two positions, and
 /// bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20, with at most one
@@ -43,22 +45,12 @@ fn searches_agree_with_iterators() {
             let expected = text.iter().take_while(|&&byte| byte != stop).any(|&byte| byte == b'.');
             assert_eq!(before(&text, b'.', stop), expected, "{text:?} {stop}");
         }
-        let expected: Vec<usize> = text.iter().enumerate().filter(|&(_, &byte)| byte == b'.').map(|(at, _)| at).collect();
-        let mut seen = Vec::new();
-        assert!(!any_at(&text, b'.', |at| {
-            seen.push(at);
-            false
-        }));
-        assert_eq!(seen, expected, "{text:?}");
-        if let Some(&last) = expected.last() {
-            assert!(any_at(&text, b'.', |at| at == last));
-        }
     }
 }
 
 #[test]
 fn same_agrees_with_equality() {
-    for len in 0..=40usize {
+    for len in 0..=140usize {
         let a: Vec<u8> = (0..len).map(|at| b'a' + u8::try_from(at % 26).unwrap()).collect();
         assert!(same(&a, a.clone()));
         for at in 0..len {
@@ -83,6 +75,7 @@ fn holds_agrees_with_contains() {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[test]
 fn common_prefix_agrees_with_iterators() {
     for text in texts() {

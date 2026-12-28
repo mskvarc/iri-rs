@@ -431,20 +431,19 @@ fn a_reference_past_4_gib_gives_way_to_the_target() {
 
     let (base, target) = (iri("http://a/b/c"), iri("http://a/x"));
     let (base, target) = (base.parsed(), target.parsed());
-    let from = target.layout.path_end();
-    let near = Plan::Relative {
+    let from = target.layout.path_end() - 1;
+    let near = Plan {
         ups: 1,
         prefix: "",
-        path: "x",
         from,
+        reads: true,
     };
-    let far = Plan::Relative {
+    let far = Plan {
         ups: usize::MAX / 4,
         prefix: "",
-        path: "x",
         from,
+        reads: true,
     };
     assert!(near.fits_layout(base, target));
     assert!(!far.fits_layout(base, target));
-    assert!(Plan::Whole.fits_layout(base, target));
 }

@@ -8,15 +8,16 @@ use alloc::string::String;
 use core::ops::Deref;
 
 use crate::{
+    append::{Writer, append},
     charset::Charset,
     form::{Form, Full},
     identifier::{
         Identifier,
-        dot_segments::{Sink, climb_directory, has_dot_segments, remove, remove_for_resolution, remove_merged},
+        dot_segments::{Sink, climb_directory, first_dot_segment, has_dot_segments, remove, remove_from},
         rfc8141::is_urn,
     },
-    layout::{Layout, Parsed},
-    search::{self, same},
+    layout::{Layout, Parsed, check},
+    search,
 };
 
 mod base;
@@ -31,8 +32,6 @@ pub(crate) struct Directory {
     end: usize,
     /// Whether the directory is the `/` of an empty path, which the base does not hold.
     implied: bool,
-    /// Whether it has dot segments.
-    dots: bool,
 }
 
 impl Directory {
@@ -41,14 +40,9 @@ impl Directory {
     pub(crate) fn of(base: Parsed<'_>) -> Directory {
         let path = base.path();
         let kept = search::rfind(path.as_bytes(), b'/').map_or(0, |slash| slash + 1);
-        let directory = Directory {
+        Directory {
             end: base.layout.authority_end() + kept,
             implied: base.layout.has_authority() && path.is_empty(),
-            dots: false,
-        };
-        Directory {
-            dots: has_dot_segments(directory.text(base)),
-            ..directory
         }
     }
 
@@ -59,225 +53,145 @@ impl Directory {
     }
 }
 
-/// A resolution that needs no dot segment removed: `head`, a prefix of the base, then `/` where `slash` says so, then
-/// `tail`, a suffix of the reference.
-#[derive(Clone, Copy)]
-pub(crate) struct Joined<'a> {
-    /// The prefix of the base.
-    head: &'a str,
-    /// Whether a `/` joins the two.
-    slash: bool,
-    /// The suffix of the reference.
-    tail: &'a str,
-    /// The layout of the result.
-    layout: Layout,
-}
-
-impl Joined<'_> {
-    /// The length of the result.
-    #[inline]
-    fn len(&self) -> usize {
-        self.head.len() + usize::from(self.slash) + self.tail.len()
-    }
-
-    /// Whether the result is `text`, told without writing it.
-    #[inline]
-    pub(crate) fn spells(&self, text: &str) -> bool {
-        let bytes = text.as_bytes();
-        let joint = self.head.len() + usize::from(self.slash);
-        bytes.len() == self.len()
-            && bytes.get(..self.head.len()).is_some_and(|head| same(head, self.head))
-            && (!self.slash || bytes.get(self.head.len()) == Some(&b'/'))
-            && bytes.get(joint..).is_some_and(|tail| same(tail, self.tail))
-    }
-}
-
-/// Where a resolution that [`join`] does not cover starts its path, as `join` found it, so that [`write_removing_dots`]
-/// does not find it again.
-#[derive(Clone, Copy)]
-pub(crate) enum Start<'a> {
-    /// The path of the reference alone: one with a scheme or an authority, or an absolute path.
-    Own,
-    /// A relative path after `directory` of the base, which is empty or has dot segments.
-    Merged {
-        /// The directory of the base.
-        directory: &'a str,
-    },
-    /// A relative path whose leading dot segments are applied: the base up to `head_end`, then `/`, then `rest`, the
-    /// reference's path past them, which has dot segments of its own or would need a guard.
-    Climbed {
-        /// The end of the kept part of the base.
-        head_end: usize,
-        /// The rest of the reference's path.
-        rest: &'a str,
-    },
-}
-
-/// The resolution of `reference` against `base` when no dot segment needs removing, which most references are: it is
-/// then a prefix of the base joined to a suffix of the reference, and its layout follows from the two layouts. Where
-/// dot segments go, or the joined path would need a guard, it gives where the path starts instead.
-///
-/// A reference with a scheme is the whole result, and a URN is that whatever segments its name has. A reference with an
-/// authority follows the base's scheme, one with only a query or a fragment follows the base up to its path or query,
-/// and one with an absolute path follows the base's authority. A relative path follows the base's `directory`, after
-/// [`climb_directory`] has applied its leading `.` and `..` segments to that directory.
-#[inline]
-pub(crate) fn join<'a>(base: Parsed<'a>, reference: Parsed<'a>, directory: impl FnOnce() -> Directory) -> Result<Joined<'a>, Start<'a>> {
-    let layout = reference.layout;
-    let reference_path = reference.path();
-    if layout.has_scheme() || layout.has_authority() {
-        if has_dot_segments(reference_path) && !is_urn(reference) {
-            return Err(Start::Own);
-        }
-        // A reference with a scheme keeps it, and one with an authority takes the base's scheme. Its path cannot start
-        // with `//` without an authority, so it needs no guard.
-        let head = if layout.has_scheme() { "" } else { base.scheme_part() };
-        return Ok(Joined {
-            head,
-            slash: false,
-            tail: reference.text,
-            layout: layout.shifted(head.len()),
-        });
-    }
-    if reference_path.is_empty() {
-        // The reference is its query and fragment. Without a query it keeps the base's query, and either way the base's
-        // fragment goes.
-        let (kept, query_start) = if layout.query().is_some() {
-            (base.layout.path_end(), base.layout.path_end())
-        } else {
-            (base.layout.before_fragment(base.text.len()), base.layout.query_end())
-        };
-        return Ok(Joined {
-            head: base.get(..kept),
-            slash: false,
-            tail: reference.text,
-            layout: Layout::new(
-                base.layout.scheme_end(),
-                base.layout.authority_end(),
-                base.layout.path_end(),
-                query_start + layout.query_end(),
-            ),
-        });
-    }
-    let authority_end = base.layout.authority_end();
-    let (head_end, slash, rest) = if reference_path.starts_with('/') {
-        (authority_end, false, reference.text)
-    } else {
-        let directory = directory();
-        let text = directory.text(base);
-        if text.is_empty() || directory.dots {
-            return Err(Start::Merged { directory: text });
-        }
-        let (kept, rest) = climb_directory(text, reference_path);
-        (authority_end + kept, true, reference.get(reference_path.len() - rest.len()..))
-    };
-    // The layouts of this crate never decrease, so the subtractions saturate only on a layout none of them gives.
-    let path_end = layout.path_end().saturating_sub(reference.text.len() - rest.len());
-    let rest_path = rest.get(..path_end).unwrap_or_default();
-    let unjoined = if slash { Start::Climbed { head_end, rest: rest_path } } else { Start::Own };
-    if has_dot_segments(rest_path) {
-        return Err(unjoined);
-    }
-    // Without an authority, a path that starts with `//` would read as one, and needs a guard.
-    let path_head = base.get(authority_end..head_end);
-    let mut path = path_head.bytes().chain(slash.then_some(b'/')).chain(rest_path.bytes());
-    if !base.layout.has_authority() && path.next() == Some(b'/') && path.next() == Some(b'/') {
-        return Err(unjoined);
-    }
-    let path_start = head_end + usize::from(slash);
-    let query_len = layout.query_end().saturating_sub(layout.path_end());
-    Ok(Joined {
-        head: base.get(..head_end),
-        slash,
-        tail: rest,
-        layout: Layout::new(
-            base.layout.scheme_end(),
-            authority_end,
-            path_start + path_end,
-            path_start + path_end + query_len,
-        ),
-    })
-}
-
-/// Writes into `out`, which is empty, the resolution of `reference` against `base` that [`join`] does not cover, from
-/// the `start` it gave, and returns its layout. The dot segments go as RFC 3986 section 5.2.4 removes them.
-pub(crate) fn write_removing_dots(base: Parsed<'_>, reference: Parsed<'_>, start: Start<'_>, out: &mut impl Sink) -> Layout {
-    let layout = reference.layout;
-    let (scheme_end, authority_end) = if layout.has_scheme() || layout.has_authority() {
-        let scheme = if layout.has_scheme() { "" } else { base.scheme_part() };
-        out.push_str(scheme);
-        out.push_str(reference.get(..layout.authority_end()));
-        let authority_end = out.len();
-        remove_for_resolution(reference.path(), out);
-        (layout.scheme_end() + scheme.len(), authority_end)
-    } else {
-        let authority_end = base.layout.authority_end();
-        match start {
-            Start::Own => {
-                out.push_str(base.get(..authority_end));
-                remove_for_resolution(reference.path(), out);
-            }
-            Start::Merged { directory } => {
-                out.push_str(base.get(..authority_end));
-                remove_merged(directory, reference.path(), out);
-            }
-            Start::Climbed { head_end, rest } => {
-                // The kept part of the base directory and the `/` after it are written at once, and the removal never
-                // cuts back past the end of the authority.
-                out.push_str(base.get(..head_end));
-                out.push_str("/");
-                remove(rest, out, authority_end);
-            }
-        }
-        (base.layout.scheme_end(), authority_end)
-    };
-    // Without an authority, a path that starts with `//` would read as one (RFC 3986 section 3.3). `/.` before it
-    // denotes the same path and is a fixed point of later resolution.
-    if authority_end == scheme_end && out.as_bytes().get(authority_end..).is_some_and(|path| path.starts_with(b"//")) {
-        out.insert_str(authority_end, "/.");
-    }
-    let path_end = out.len();
-    out.push_str(reference.get(layout.path_end()..));
-    let query_end = path_end + layout.query().map_or(0, |query| query.len() + 1);
-    Layout::new(scheme_end, authority_end, path_end, query_end)
-}
-
 /// The resolution of `reference` against `base`, whose directory `directory` gives, in the empty buffer that `buffer`
-/// gives for a length. The references that [`join`] covers, most of them, take two copies, and [`write_removing_dots`]
-/// writes the others.
+/// gives for a length.
+///
+/// The result is a prefix of the base and then the reference, which is written as it is while the copy watches for dot
+/// segments. Where it saw one, [`without_dots`] removes them from what is written. A reference without a path, as a
+/// fragment is, keeps the path of the base as it is.
 #[inline]
 fn resolve<C: Charset>(
     base: Parsed<'_>,
     reference: Parsed<'_>,
     directory: impl FnOnce() -> Directory,
-    buffer: impl FnOnce(usize) -> String,
+    buffer: impl FnOnce(usize) -> Writer,
 ) -> Identifier<String, C, Full> {
-    match join(base, reference, directory) {
-        Ok(joined) => {
-            let mut out = buffer(joined.len());
-            out.push_str(joined.head);
-            if joined.slash {
-                out.push('/');
-            }
-            out.push_str(joined.tail);
-            Identifier::written(out, joined.layout)
-        }
-        Err(start) => {
-            let mut out = buffer(base.text.len() + reference.text.len());
-            let layout = write_removing_dots(base, reference, start, &mut out);
-            Identifier::written(out, layout)
-        }
+    let layout = reference.layout;
+    let text = reference.text;
+    if layout.path_end() == 0 {
+        let kept = if layout.query_end() > 0 {
+            base.layout.path_end()
+        } else {
+            base.layout.query_end()
+        };
+        let head = base.get(..kept);
+        let mut out = buffer(head.len() + text.len());
+        out.append::<false>(head);
+        out.append::<false>(text);
+        return Identifier::written(out.finish(), base.layout.followed_by(layout, head.len()));
     }
+    let kept = if layout.has_scheme() {
+        0
+    } else if layout.has_authority() {
+        base.layout.scheme_end()
+    } else if text.starts_with('/') {
+        base.layout.authority_end()
+    } else {
+        return merge(base, reference, directory(), buffer);
+    };
+    let head = base.get(..kept);
+    let mut out = buffer(head.len() + text.len());
+    out.append::<false>(head);
+    let watched = out.append::<true>(text);
+    let written = base.layout.followed_by(layout, head.len());
+    // A path after a scheme alone can start with a dot segment, which has no `/` before it.
+    if watched || text.as_bytes().get(layout.authority_end()) == Some(&b'.') {
+        return without_dots(reference, out.finish(), written, reference.path());
+    }
+    Identifier::written(out.finish(), written)
 }
 
-/// The buffer of a `resolve_against_into`: `buffer`, cleared, with room for the length asked for.
-fn reuse(buffer: String) -> impl FnOnce(usize) -> String {
-    move |len| {
-        let mut out = buffer;
-        out.clear();
-        out.reserve(len);
-        out
+/// The identifier of `out`, whose layout is `written`, once the dot segments of `path` are gone. `path` is the end of
+/// its path that comes from `reference`, and what comes before it in `out` has none.
+///
+/// Only the result has to fit a layout. `out` may be longer than 4 GiB, and then the ends in `written` are not its own,
+/// so the places are counted from its end.
+///
+/// It stays out of line, because few references hold a dot segment past their start.
+#[inline(never)]
+fn without_dots<C: Charset>(reference: Parsed<'_>, mut out: String, written: Layout, path: &str) -> Identifier<String, C, Full> {
+    let Some(first) = first_dot_segment(path.as_bytes()).filter(|_| !(reference.layout.has_scheme() && is_urn(reference))) else {
+        return guarded(out, written);
+    };
+    let tail = reference.get(reference.layout.path_end()..);
+    let start = out.len().saturating_sub(tail.len() + path.len());
+    // What comes before `start` holds the scheme and the authority, whose ends are right where it fits. Where it does not,
+    // the authority alone is too long, and no dot segment removes that.
+    check(start);
+    Sink::truncate(&mut out, start + first);
+    remove_from(path.get(first..).unwrap_or_default(), &mut out, written.authority_end());
+    let path_end = out.len();
+    append(&mut out, tail);
+    let query_end = path_end + reference.layout.query_end().saturating_sub(reference.layout.path_end());
+    guarded(out, Layout::new(written.scheme_end(), written.authority_end(), path_end, query_end))
+}
+
+/// The identifier of `out`, whose layout is `written`, with the guard that its path needs.
+///
+/// Without an authority, a path that starts with `//` would read as one (RFC 3986 section 3.3). `/.` before it denotes
+/// the same path and is a fixed point of later resolution.
+#[inline]
+fn guarded<C: Charset>(mut out: String, written: Layout) -> Identifier<String, C, Full> {
+    let start = written.authority_end();
+    if written.has_authority() || !out.as_bytes().get(start..).is_some_and(|path| path.starts_with(b"//")) {
+        return Identifier::written(out, written);
     }
+    Sink::insert_str(&mut out, start, "/.");
+    Identifier::written(out, Layout::new(written.scheme_end(), start, written.path_end() + 2, written.query_end() + 2))
+}
+
+/// The resolution of a reference with a relative path, which is merged with the `directory` of `base`.
+///
+/// RFC 3986 removes the leading `.` and `..` segments of the reference from the merged path. Here [`climb_directory`]
+/// applies them to the directory first, so what they drop is never written. Where the directory has dot segments of its
+/// own, which have to go before, the merged path is written whole.
+///
+/// It stays out of line, so that the other references, which need less, do not save the registers it takes.
+#[inline(never)]
+fn merge<C: Charset>(base: Parsed<'_>, reference: Parsed<'_>, directory: Directory, buffer: impl FnOnce(usize) -> Writer) -> Identifier<String, C, Full> {
+    let authority_end = base.layout.authority_end();
+    let mut head = base.get(..directory.end);
+    let mut slash = directory.implied;
+    let mut tail = reference.text;
+    if tail.starts_with('.') {
+        let climb = climb_directory(directory.text(base), reference.path());
+        if !climb.dots {
+            head = base.get(..authority_end + climb.kept);
+            slash = true;
+            tail = reference.get(reference.layout.path_end() - climb.rest.len()..);
+        }
+    }
+    let mut out = buffer(head.len() + usize::from(slash) + tail.len());
+    let dots = out.append::<true>(head) || !base.layout.has_authority();
+    if slash {
+        out.append::<false>("/");
+    }
+    let start = out.len();
+    let watched = out.append::<true>(tail);
+    // The layouts of this crate never decrease, so the subtractions saturate only on a layout none of them gives.
+    let end = |end: usize| (start + end).saturating_sub(reference.text.len() - tail.len());
+    let written = Layout::new(
+        base.layout.scheme_end(),
+        authority_end,
+        end(reference.layout.path_end()),
+        end(reference.layout.query_end()),
+    );
+    let mut out = out.finish();
+    if dots && has_dot_segments(directory.text(base)) {
+        // Nothing of the merged path stands. Its two halves go through the removal one after the other.
+        Sink::truncate(&mut out, authority_end);
+        remove(directory.text(base), &mut out, authority_end);
+        let start = out.len();
+        append(&mut out, reference.text);
+        let layout = reference.layout;
+        let written = Layout::new(base.layout.scheme_end(), authority_end, start + layout.path_end(), start + layout.query_end());
+        return without_dots(reference, out, written, reference.path());
+    }
+    if watched || dots {
+        let path = reference.path();
+        return without_dots(reference, out, written, path.get(reference.text.len() - tail.len()..).unwrap_or_default());
+    }
+    Identifier::written(out, written)
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -318,7 +232,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[must_use]
     pub fn resolve_against<B: Deref<Target = str>>(&self, base: &Identifier<B, C, Full>) -> Identifier<String, C, Full> {
         let base = base.parsed();
-        resolve(base, self.parsed(), || Directory::of(base), String::with_capacity)
+        resolve(base, self.parsed(), || Directory::of(base), Writer::with_room)
     }
 
     /// [`resolve_against`](Identifier::resolve_against) into `buffer`, which is cleared and reused.
@@ -341,7 +255,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     #[must_use]
     pub fn resolve_against_into<B: Deref<Target = str>>(&self, base: &Identifier<B, C, Full>, buffer: String) -> Identifier<String, C, Full> {
         let base = base.parsed();
-        resolve(base, self.parsed(), || Directory::of(base), reuse(buffer))
+        resolve(base, self.parsed(), || Directory::of(base), |room| Writer::reusing(buffer, room))
     }
 }
 
