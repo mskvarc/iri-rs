@@ -24,6 +24,7 @@
 //! lowercase.
 
 mod equivalence;
+mod glance;
 mod host;
 mod percent;
 mod pieces;
@@ -44,7 +45,8 @@ use crate::{
     identifier::{
         Identifier,
         normalize::{
-            pieces::{Pieces, is_plainly_normal},
+            glance::glance,
+            pieces::{Pieces, is_plainly_normal, write_plain},
             sealed::Steps,
         },
     },
@@ -285,8 +287,12 @@ fn normal<C: Charset, F: Form>(parsed: Parsed<'_>, steps: Steps) -> Identifier<C
     if let Some(form) = urn::form(parsed, steps) {
         return Identifier::from_raw(form, layout);
     }
-    if is_plainly_normal(parsed, steps) {
+    let seen = glance(text, layout.authority_end());
+    if is_plainly_normal(parsed, steps, seen) {
         return Identifier::from_raw(Cow::Borrowed(text), layout);
+    }
+    if let Some((out, layout)) = write_plain(parsed, steps, seen) {
+        return Identifier::written(Cow::Owned(out), layout);
     }
     let pieces = Pieces::of(parsed, steps);
     if pieces.is_unchanged() {

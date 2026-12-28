@@ -39,10 +39,17 @@ fn tests_agree_with_bytes() {
             assert_eq!(equal.last(), expected.last().copied(), "{chunk:?} {byte}");
         }
         assert_eq!(
+            lanes.uppercase().places().collect::<Vec<_>>(),
+            places(chunk, |_, lane| lane.is_ascii_uppercase()),
+            "{chunk:?}"
+        );
+        assert_eq!(
             lanes.slash_dot().places().collect::<Vec<_>>(),
             places(chunk, |place, lane| lane == b'/' && chunk.get(place + 1) == Some(&b'.')),
             "{chunk:?}"
         );
+        let lowercase = Lanes::new(&chunk.map(|lane| lane.to_ascii_lowercase()));
+        assert_eq!(lanes.lowercase().differing(lowercase).next(), None, "{chunk:?}");
         let other = [b'a'; WIDTH];
         assert_eq!(
             lanes.differing(Lanes::new(&other)).collect::<Vec<_>>(),
@@ -52,6 +59,7 @@ fn tests_agree_with_bytes() {
         let same = lanes.same(Lanes::new(&other));
         assert_eq!(same.places().collect::<Vec<_>>(), places(chunk, |_, lane| lane == b'a'), "{chunk:?}");
         assert_eq!((same.all(), lanes.same(lanes).all()), (false, true), "{chunk:?}");
+        assert_eq!(lanes.any_beyond_ascii(), !chunk.is_ascii(), "{chunk:?}");
     }
 }
 
@@ -66,6 +74,9 @@ fn answers_combine() {
         places(chunk, |_, lane| matches!(lane, b'/' | b'.'))
     );
     assert!(!Lanes::none().any());
+    for count in 0..=16 {
+        assert_eq!(Lanes::leading(count).places().collect::<Vec<_>>(), (0..usize::from(count)).collect::<Vec<_>>());
+    }
 }
 
 #[test]

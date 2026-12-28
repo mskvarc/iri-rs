@@ -35,6 +35,9 @@ cfg_if! {
 /// How many bytes [`Lanes`] hold.
 pub(crate) const WIDTH: usize = 16;
 
+/// The place of each of the bytes that [`Lanes`] hold.
+const PLACES: [u8; WIDTH] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
 /// The places of the answers that are yes, as a mask of `BITS` bits for each answer, of which the lowest is set.
 pub(crate) struct Places<const BITS: u32>(u64);
 
@@ -68,6 +71,13 @@ impl Lanes {
             (short_word(bytes), 0)
         };
         Lanes::new(&(u128::from(high) << 64 | u128::from(low)).to_le_bytes())
+    }
+
+    /// The bytes with each ASCII letter in lowercase.
+    #[inline]
+    pub(crate) fn lowercase(self) -> Lanes {
+        // The bit 0x20 tells the cases of a letter apart, and an uppercase letter lacks it.
+        self.or(self.uppercase().and(Lanes::new(&[0x20; WIDTH])))
     }
 
     /// Whether each byte is a `/` and the next one of the 16 a `.`, with which every dot segment but one at the start

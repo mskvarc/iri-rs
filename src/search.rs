@@ -240,6 +240,30 @@ fn rfind_long(bytes: &[u8], needle: u8) -> Option<usize> {
     memchr::memrchr(needle, bytes.get(..from).unwrap_or_default())
 }
 
+/// Whether `text` is all ASCII, 16 bytes per step.
+#[cfg(feature = "alloc")]
+#[inline]
+pub(crate) fn is_ascii(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let Some(last) = bytes.len().checked_sub(WIDTH) else {
+        return !Lanes::short(bytes).any_beyond_ascii();
+    };
+    let mut seen = Lanes::at(bytes, last);
+    let mut at = 0;
+    // Four steps at once while they fit, which spares three of four tests of the loop.
+    while at + 4 * WIDTH <= last {
+        let first = Lanes::at(bytes, at).or(Lanes::at(bytes, at + WIDTH));
+        let second = Lanes::at(bytes, at + 2 * WIDTH).or(Lanes::at(bytes, at + 3 * WIDTH));
+        seen = seen.or(first.or(second));
+        at += 4 * WIDTH;
+    }
+    while at < last {
+        seen = seen.or(Lanes::at(bytes, at));
+        at += WIDTH;
+    }
+    !seen.any_beyond_ascii()
+}
+
 /// Whether `bytes` holds `needle`.
 #[cfg(any(feature = "alloc", test))]
 #[inline]

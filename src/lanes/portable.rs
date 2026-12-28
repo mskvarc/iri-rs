@@ -1,7 +1,7 @@
 //! [`Lanes`] in an array, for targets without a vector form of their own.
 #![expect(unsafe_code, reason = "a write of 16 bytes through a pointer, as the vector forms have it")]
 
-use crate::lanes::{Places, WIDTH};
+use crate::lanes::{PLACES, Places, WIDTH};
 
 /// 16 bytes, or 16 answers, each `0xFF` for yes and `0` for no.
 #[derive(Clone, Copy)]
@@ -40,6 +40,18 @@ impl Lanes {
     #[inline]
     pub(crate) fn equal(self, byte: u8) -> Lanes {
         Lanes(self.0.map(|lane| answer(lane == byte)))
+    }
+
+    /// Whether each byte is an ASCII uppercase letter.
+    #[inline]
+    pub(crate) fn uppercase(self) -> Lanes {
+        Lanes(self.0.map(|lane| answer(lane.is_ascii_uppercase())))
+    }
+
+    /// Whether each byte is one of the first `count`.
+    #[inline]
+    pub(crate) fn leading(count: u8) -> Lanes {
+        Lanes(PLACES.map(|place| answer(place < count)))
     }
 
     /// The next byte in place of each, and 0 in place of the last.
@@ -104,6 +116,12 @@ impl Lanes {
     #[inline]
     pub(crate) fn all(self) -> bool {
         self.0.iter().all(|&lane| lane != 0)
+    }
+
+    /// Whether one of the bytes is `0x80` or higher.
+    #[inline]
+    pub(crate) fn any_beyond_ascii(self) -> bool {
+        self.0.iter().any(|lane| !lane.is_ascii())
     }
 
     /// The place of the last yes.

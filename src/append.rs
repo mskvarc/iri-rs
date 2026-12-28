@@ -11,6 +11,7 @@ use core::{mem::ManuallyDrop, ptr};
 
 use crate::{
     lanes::{Lanes, WIDTH},
+    search,
     word::{HIGH, ONES},
 };
 
@@ -100,6 +101,139 @@ impl Writer {
         // which `append` has written every byte. The bytes are those of whole texts, so they are UTF-8.
         unsafe { String::from_raw_parts(self.start, self.len, self.room) }
     }
+}
+
+/// Appends `text` to `out` with its ASCII letters in lowercase.
+#[inline]
+pub(crate) fn append_lowercase(out: &mut String, text: &str) {
+    // SAFETY: the bytes written after the old end are those of `text`, whole, with ASCII letters in place of ASCII
+    // letters, so the buffer stays UTF-8.
+    let out = unsafe { out.as_mut_vec() };
+    let from = text.as_bytes();
+    let Some(last) = from.len().checked_sub(WIDTH) else {
+        out.extend(from.iter().map(u8::to_ascii_lowercase));
+        return;
+    };
+    out.reserve(from.len());
+    let len = out.len();
+    let to = out.spare_capacity_mut().as_mut_ptr().cast::<u8>();
+    let mut at = 0;
+    loop {
+        // The last step ends at the end of the text and overlaps the one before it.
+        let step = at.min(last);
+        // SAFETY: `reserve` made room for the whole text, and `step` is less than its length.
+        let to = unsafe { to.add(step) };
+        // SAFETY: `step` is at most the length less 16, so there is room for 16 bytes from there.
+        unsafe { Lanes::at(from, step).lowercase().write(to) };
+        if at >= last {
+            break;
+        }
+        at += WIDTH;
+    }
+    // SAFETY: the steps wrote every byte of the text after the old end.
+    unsafe { out.set_len(len + from.len()) };
+}
+
+/// Appends `text` to `out` with its escapes in their normal form after RFC 3986 section 6.2.2: the escapes of
+/// `unreserved` characters decoded, and the hex digits of every other escape in uppercase. A `%` that starts no escape,
+/// which no valid text holds, stays as it is.
+///
+/// A step copies 16 bytes and keeps those before the first `%` among them, so the text between two escapes needs no
+/// search of its own.
+pub(crate) fn append_normal_escapes(out: &mut String, text: &str) {
+    // SAFETY: what is written is `text` with ASCII in place of ASCII, whole when this function returns, so the buffer
+    // stays UTF-8. Nothing in between panics, because the room for all of it is reserved first.
+    let out = unsafe { out.as_mut_vec() };
+    out.reserve(text.len());
+    let mut rest = text.as_bytes();
+    while !rest.is_empty() {
+        let escape = if rest.len() >= WIDTH {
+            let lanes = Lanes::at(rest, 0);
+            let escape = lanes.equal(b'%').places().next();
+            let len = out.len();
+            let to = out.spare_capacity_mut().as_mut_ptr().cast::<u8>();
+            // SAFETY: `reserve` made room for the whole text, and what is written of it so far is no longer than what
+            // is read of it, so there is room for the 16 bytes or more that are left.
+            unsafe { lanes.write(to) };
+            let kept = escape.unwrap_or(WIDTH);
+            // SAFETY: the 16 bytes after the old end are written, and `kept` is at most 16.
+            unsafe { out.set_len(len + kept) };
+            rest = rest.get(kept..).unwrap_or_default();
+            escape
+        } else {
+            let escape = search::find(rest, b'%');
+            let (plain, after) = rest.split_at(escape.unwrap_or(rest.len()));
+            extend(out, plain);
+            rest = after;
+            escape
+        };
+        if escape.is_some() {
+            let (byte, after) = split_escape(rest);
+            rest = after;
+            match byte {
+                Some(byte) if is_unreserved(byte) => out.push(byte),
+                Some(byte) => {
+                    let digit = |value: u8| if value < 10 { b'0' + value } else { b'A' - 10 + value };
+                    extend(out, &[b'%', digit(byte >> 4), digit(byte & 0xF)]);
+                }
+                None => out.push(b'%'),
+            }
+        }
+    }
+}
+
+/// The byte of the escape that `bytes`, which start with a `%`, start with, and what follows it. Where they start with
+/// no escape, what follows the `%`.
+#[inline]
+pub(crate) fn split_escape(bytes: &[u8]) -> (Option<u8>, &[u8]) {
+    if let [_, high, low, after @ ..] = bytes {
+        let (high, low) = (digit(*high), digit(*low));
+        if high | low < 16 {
+            return (Some(high << 4 | low), after);
+        }
+    }
+    (None, bytes.get(1..).unwrap_or_default())
+}
+
+/// The value of `byte` as a hex digit of either case, or 16 and more for another byte.
+#[inline]
+const fn digit(byte: u8) -> u8 {
+    let decimal = byte.wrapping_sub(b'0');
+    // The bit 0x20 tells the cases of a letter apart.
+    let letter = (byte | 0x20).wrapping_sub(b'a');
+    if decimal < 10 {
+        decimal
+    } else if letter < 6 {
+        letter + 10
+    } else {
+        0xFF
+    }
+}
+
+/// Whether `byte` is an `unreserved` character of RFC 3986 section 2.3, told by a bit for each byte below 0x80.
+#[inline]
+pub(crate) const fn is_unreserved(byte: u8) -> bool {
+    /// The bits of the 64 bytes from `first` on.
+    const fn bits(first: u8) -> u64 {
+        let (mut bits, mut offset) = (0, 0);
+        while offset < 64 {
+            let byte = first + offset;
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                bits |= 1 << offset;
+            }
+            offset += 1;
+        }
+        bits
+    }
+    const LOW: u64 = bits(0);
+    const HIGH: u64 = bits(64);
+
+    let word = match byte >> 6 {
+        0 => LOW,
+        1 => HIGH,
+        _ => 0,
+    };
+    word >> (byte & 63) & 1 != 0
 }
 
 /// Appends `from` to `out`.

@@ -5,6 +5,7 @@ use alloc::string::String;
 use core::ops::Deref;
 
 use crate::{
+    append::{is_unreserved, split_escape},
     charset::Charset,
     component::authority::split,
     form::Form,
@@ -19,6 +20,7 @@ use crate::{
             urn,
         },
     },
+    lanes::{Lanes, WIDTH},
     layout::Parsed,
     search::{self, same},
 };
@@ -91,17 +93,158 @@ fn same_path(a: &str, b: &str, context: Context) -> bool {
     same(a, b) || with_normal_path(a, context, |a| with_normal_path(b, context, |b| same(a, b)))
 }
 
-/// Whether `a` and `b` have the same syntax-based normal form. Two `urn` texts go to [`urn::equivalent`]. The
-/// components of any other pair are compared from the cheapest test to the dearest, so the path, which may lose dot
-/// segments, comes last.
+/// Whether `a` and `b` have the same syntax-based normal form, which most pairs that have it tell by their texts.
+#[inline]
 fn equivalent(a: Parsed<'_>, b: Parsed<'_>) -> bool {
-    // Whole texts are mostly longer than the 16 bytes that `same` compares as words.
-    if a.text == b.text {
+    same(a.text, b.text) || equivalent_texts(a, b)
+}
+
+/// Whether `a` and `b`, whose texts differ, have the same syntax-based normal form. Two `urn` texts go to
+/// [`urn::equivalent`].
+///
+/// Most pairs are settled without a look at their components. The normal form writes the scheme and the authority
+/// first, then the rest with nothing but its escapes changed, unless a dot segment goes. So a pair whose heads agree
+/// and whose rests hold the same characters is equivalent, and one whose rests do not is not, unless a dot segment may
+/// be in them. Then the paths are compared without theirs, last, because that costs the most. A head that is more than
+/// lowercase text goes to [`same_components`].
+#[inline(never)]
+fn equivalent_texts(a: Parsed<'_>, b: Parsed<'_>) -> bool {
+    if let Some(answer) = urn::equivalent(a, b) {
+        return answer;
+    }
+    let (a_text, b_text) = (a.text.as_bytes(), b.text.as_bytes());
+    let (a_head, b_head) = (a.layout.authority_end(), b.layout.authority_end());
+    let shared = search::common_prefix(a_text, b_text);
+    let from = if shared >= a_head.max(b_head) {
+        (shared, shared)
+    } else {
+        match same_head(a, b) {
+            Some(true) => {
+                let rests = (a_text.get(a_head..).unwrap_or_default(), b_text.get(b_head..).unwrap_or_default());
+                let shared = search::common_prefix(rests.0, rests.1);
+                (a_head + shared, b_head + shared)
+            }
+            Some(false) => return false,
+            None => return same_components(a, b),
+        }
+    };
+    if same_characters(a_text, b_text, from) {
         return true;
     }
-    if let Some(same) = urn::equivalent(a, b) {
-        return same;
+    (may_have_dot_segments(a) || may_have_dot_segments(b))
+        && same_characters(a_text, b_text, (a.layout.path_end(), b.layout.path_end()))
+        && same_path(a.path(), b.path(), Context::of(a.scheme().as_ref(), a.authority().as_ref()))
+}
+
+/// Whether the schemes and the authorities have the same normal form, where that is their text in lowercase, and `None`
+/// where one of them holds user info, an escape or an IP literal.
+fn same_head(a: Parsed<'_>, b: Parsed<'_>) -> Option<bool> {
+    let (a, b) = (a.get(..a.layout.authority_end()), b.get(..b.layout.authority_end()));
+    if a.len() == b.len()
+        && let Some(special) = same_in_lowercase(a.as_bytes(), b.as_bytes())
+    {
+        return (!special).then_some(true);
     }
+    let plain = |head: &str| search::holds(head.as_bytes(), *b"@%[") == [false; 3];
+    (plain(a) && plain(b)).then_some(false)
+}
+
+/// Where `a` and `b`, which have the same length, are the same text but for the case of ASCII letters, whether they
+/// hold an `@`, a `%` or a `[`, and `None` where they are not.
+#[inline]
+fn same_in_lowercase(a: &[u8], b: &[u8]) -> Option<bool> {
+    let step = |a: Lanes, b: Lanes| {
+        let special = a.equal(b'@').or(a.equal(b'%')).or(a.equal(b'['));
+        (a.lowercase().same(b.lowercase()), special)
+    };
+    let (mut same, mut special);
+    if let Some(last) = a.len().checked_sub(WIDTH) {
+        (same, special) = step(Lanes::at(a, last), Lanes::at(b, last));
+        let mut at = 0;
+        while at < last {
+            let (also_same, also_special) = step(Lanes::at(a, at), Lanes::at(b, at));
+            (same, special) = (same.and(also_same), special.or(also_special));
+            at += WIDTH;
+        }
+    } else {
+        (same, special) = step(Lanes::short(a), Lanes::short(b));
+    }
+    same.all().then(|| special.any())
+}
+
+/// Whether `a` and `b` go on, from the offsets `from`, with the same characters once the escapes are in their normal
+/// form. The two bytes before each offset are the same in both, or hold no `%`.
+fn same_characters(a: &[u8], b: &[u8], from: (usize, usize)) -> bool {
+    let (mut a_at, mut b_at) = from;
+    loop {
+        // An escape whose digits differ starts one or two bytes before the difference.
+        let back = match a.get(..a_at) {
+            Some([.., b'%']) => 1,
+            Some([.., b'%', _]) => 2,
+            Some(_) | None => 0,
+        };
+        let (a_rest, b_rest) = (a.get(a_at - back..).unwrap_or_default(), b.get(b_at.saturating_sub(back)..).unwrap_or_default());
+        if a_rest.is_empty() || b_rest.is_empty() {
+            return a_rest.is_empty() && b_rest.is_empty();
+        }
+        let ((a_character, a_len), (b_character, b_len)) = (character(a_rest), character(b_rest));
+        // A `%` that starts no escape, which no valid text holds, makes a character that ends before the difference.
+        if a_character != b_character || a_len.min(b_len) <= back {
+            return false;
+        }
+        a_at += a_len - back;
+        b_at += b_len - back;
+        let shared = search::common_prefix(a.get(a_at..).unwrap_or_default(), b.get(b_at..).unwrap_or_default());
+        a_at += shared;
+        b_at += shared;
+    }
+}
+
+/// The first byte or escape of `rest`, which is not empty, in its normal form, and its length. An escape that stays is
+/// its byte with a ninth bit.
+#[inline]
+fn character(rest: &[u8]) -> (u16, usize) {
+    let first = rest.first().copied().unwrap_or_default();
+    if first == b'%'
+        && let (Some(byte), _) = split_escape(rest)
+    {
+        return (u16::from(byte) | if is_unreserved(byte) { 0 } else { 0x100 }, 3);
+    }
+    (first.into(), 1)
+}
+
+/// Whether the path of `parsed` may hold a dot segment, with its dots written or escaped. A segment such as
+/// `.well-known` makes it say yes too.
+fn may_have_dot_segments(parsed: Parsed<'_>) -> bool {
+    let bytes = parsed.path().as_bytes();
+    let escaped = |lanes: Lanes| {
+        lanes
+            .equal(b'%')
+            .and(lanes.equal(b'2').next())
+            .and(lanes.equal(b'E').or(lanes.equal(b'e')).next().next())
+    };
+    let found = |lanes: Lanes| lanes.slash_dot().or(escaped(lanes));
+    if bytes.first() == Some(&b'.') {
+        return true;
+    }
+    if bytes.len() < WIDTH {
+        return found(Lanes::short(bytes)).any();
+    }
+    let last = bytes.len() - WIDTH;
+    let mut seen = Lanes::none();
+    let mut at = 0;
+    while at < last {
+        seen = seen.or(found(Lanes::at(bytes, at)));
+        // A step starts at the last two bytes of the one before it, so every escape lies in one step.
+        at += WIDTH - 2;
+    }
+    seen.or(found(Lanes::at(bytes, last))).any()
+}
+
+/// Whether `a` and `b`, which are not two `urn` texts, have the same syntax-based normal form. The components are
+/// compared from the cheapest test to the dearest, so the path, which may lose dot segments, comes last.
+#[inline(never)]
+fn same_components(a: Parsed<'_>, b: Parsed<'_>) -> bool {
     // The paths are compared only once the schemes and the authorities match, so one context serves both.
     let context = Context::of(a.scheme().as_ref(), a.authority().as_ref());
     both(a.scheme(), b.scheme(), str::eq_ignore_ascii_case)

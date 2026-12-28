@@ -1,20 +1,21 @@
 //! The normal form of an identifier, component by component: each piece borrows the text where it needs no change.
 //!
-//! [`is_plainly_normal`] tells most texts that are already normal without building pieces. [`Pieces::of`] gives the
+//! [`is_plainly_normal`] tells most texts that are already normal without building pieces, and [`write_plain`] writes
+//! the normal form of most others straight into a buffer. [`Pieces::of`] gives the
 //! pieces of one rung, [`Pieces::is_unchanged`] says whether they spell the text as written, and [`Pieces::write`]
 //! writes them out with their layout. The comparison of `equivalent()` removes dot segments through [`remove_dots`].
 
 use alloc::{borrow::Cow, string::String};
 
-use pct::{Normalizer, Pct};
-
 use crate::{
+    append::{append, append_lowercase, append_normal_escapes},
     component::{Port, Scheme, authority::split},
     identifier::{
         dot_segments::{Sink, has_dot_segments, remove_for_resolution, remove_keeping_climbs},
         guard::{Context, guard},
         normalize::{
             Steps,
+            glance::{Glance, Head, has_normal_escapes},
             host::{has_uppercase, host, is_normal_host},
             percent::percent,
         },
@@ -126,41 +127,113 @@ fn authority(authority: &str, steps: Steps, default: Option<u16>) -> AuthorityPi
     }
 }
 
-/// Whether `parsed` is already in its normal form on the rung of `steps`, told without building its pieces.
+/// Whether `parsed`, which holds what `seen` says, is already in its normal form on the rung of `steps`, told without
+/// building its pieces.
 ///
 /// It holds when every escape is normal, in uppercase hex and of no `unreserved` character, the host has no escape and
 /// is in its normal form, the scheme has no uppercase letter, and the path has no dot segment and needs no guard, and
 /// on the scheme-based rung when the port and the empty path need no change either. Each of these leaves its piece
 /// borrowed, so where it holds, [`Pieces::is_unchanged`] holds too. Where it fails, the pieces decide.
-pub(crate) fn is_plainly_normal(parsed: Parsed<'_>, steps: Steps) -> bool {
-    let escaped = search::contains(parsed.text.as_bytes(), b'%');
-    // An escape is normal by itself, in uppercase hex and of no `unreserved` character, so one pct pass tells it for
-    // several components at once.
-    let normal_escapes = |part: &str| Pct::new(part).is_ok_and(|pct| pct.is_normalized_with(&Normalizer::RFC3986));
-    let scheme = parsed.scheme();
-    if scheme.is_some_and(has_uppercase) {
+///
+/// The [`glance`](crate::identifier::normalize::glance::glance) at the text settles most of it for most texts, and only
+/// what it leaves open is looked at again.
+#[inline]
+pub(crate) fn is_plainly_normal(parsed: Parsed<'_>, steps: Steps, seen: Glance) -> bool {
+    let layout = parsed.layout;
+    let head = match seen.head {
+        Head::Normal => true,
+        Head::Uppercase => false,
+        Head::Special => has_normal_head(parsed),
+    };
+    if !head {
         return false;
     }
-    let authority = parsed.authority();
-    if let Some(authority) = authority {
-        let (user_info, host, port_text) = split(authority);
-        if escaped && (search::contains(host.as_bytes(), b'%') || user_info.is_some_and(|user_info| !normal_escapes(user_info))) {
-            return false;
-        }
-        if !is_normal_host(host) {
-            return false;
-        }
-        if steps == Steps::Scheme && port(port_text, steps, scheme.and_then(default_port)) != port_text {
-            return false;
-        }
+    if seen.escapes && !has_normal_escapes(parsed.text) {
+        return false;
     }
     let path = parsed.path();
-    if steps == Steps::Scheme && path.is_empty() && authority.is_some() && scheme.is_some() {
-        return false;
+    if layout.has_authority() {
+        // The path is empty or starts with `/`, so it needs no guard and has no dot segment without a `/` before it.
+        if steps == Steps::Scheme && ((path.is_empty() && layout.has_scheme()) || !has_normal_port(parsed)) {
+            return false;
+        }
+        return !seen.dots || !has_dot_segments(path);
     }
-    guard(Context::of(scheme.as_ref(), authority.as_ref()), path).is_empty()
-        && !has_dot_segments(path)
-        && (!escaped || normal_escapes(parsed.get(parsed.layout.authority_end()..)))
+    let context = if layout.has_scheme() { Context::Scheme } else { Context::Bare };
+    guard(context, path).is_empty() && !has_dot_segments(path)
+}
+
+/// Whether the scheme and the host are in their normal form, where the authority is more than a plain host and a port.
+/// An escape in the host is left to the pieces, because the case of the letters around it can change.
+fn has_normal_head(parsed: Parsed<'_>) -> bool {
+    let is_normal = |authority| {
+        let (_, host, _) = split(authority);
+        !search::contains(host.as_bytes(), b'%') && is_normal_host(host)
+    };
+    !parsed.scheme().is_some_and(has_uppercase) && parsed.authority().is_none_or(is_normal)
+}
+
+/// Whether the scheme-based rung keeps the port, or the lack of one, as it is written.
+#[inline]
+fn has_normal_port(parsed: Parsed<'_>) -> bool {
+    let authority = parsed.authority().unwrap_or_default();
+    if !search::contains(authority.as_bytes(), b':') {
+        return true;
+    }
+    let (_, _, port_text) = split(authority);
+    port(port_text, Steps::Scheme, parsed.scheme().and_then(default_port)) == port_text
+}
+
+/// The normal form of `parsed`, which holds what `seen` says and is not [`is_plainly_normal`], on the rung of `steps`,
+/// with its layout. It is `None` where [`Pieces`] have to write it: without an authority, and with one that is more
+/// than a plain host and a port.
+///
+/// The components go into the buffer in their normal form, one after the other. None of them grows, and the path starts
+/// with a `/` or is empty, so it needs no guard.
+pub(crate) fn write_plain(parsed: Parsed<'_>, steps: Steps, seen: Glance) -> Option<(String, Layout)> {
+    let layout = parsed.layout;
+    let authority = parsed.authority()?;
+    if seen.head == Head::Special {
+        return None;
+    }
+    let path = parsed.path();
+    let mut out = String::with_capacity(parsed.text.len() + usize::from(path.is_empty()));
+    append_lowercase(&mut out, parsed.get(..layout.authority_end()));
+    if steps == Steps::Scheme && !has_normal_port(parsed) {
+        let (_, host, port_text) = split(authority);
+        out.truncate(layout.scheme_end() + 2 + host.len());
+        if let Some(port) = port(port_text, steps, parsed.scheme().and_then(default_port)) {
+            out.push(':');
+            append(&mut out, port);
+        }
+    }
+    let authority_end = out.len();
+    if path.is_empty() && steps == Steps::Scheme && layout.has_scheme() {
+        out.push('/');
+    }
+    if !seen.escapes {
+        if seen.dots {
+            remove_for_resolution(path, &mut out);
+        } else {
+            append(&mut out, path);
+        }
+        let path_end = out.len();
+        append(&mut out, parsed.get(layout.path_end()..));
+        let query_end = path_end + layout.query_end().saturating_sub(layout.path_end());
+        return Some((out, Layout::new(layout.scheme_end(), authority_end, path_end, query_end)));
+    }
+    append_normal_escapes(&mut out, path);
+    // An escaped dot is a dot here, so a dot segment is looked for in what is written.
+    let decoded = out.get(authority_end..).filter(|path| has_dot_segments(path)).map(String::from);
+    if let Some(decoded) = decoded {
+        out.truncate(authority_end);
+        remove_for_resolution(&decoded, &mut out);
+    }
+    let path_end = out.len();
+    append_normal_escapes(&mut out, parsed.get(layout.path_end()..layout.query_end()));
+    let query_end = out.len();
+    append_normal_escapes(&mut out, parsed.get(layout.query_end()..));
+    Some((out, Layout::new(layout.scheme_end(), authority_end, path_end, query_end)))
 }
 
 impl<'a> Pieces<'a> {

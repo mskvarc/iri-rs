@@ -70,7 +70,7 @@ impl<S: Deref<Target = str>, F: Form> Identifier<S, Unicode, F> {
     #[must_use]
     pub fn to_uri(&self) -> Identifier<Cow<'_, str>, Ascii, F> {
         let text = self.as_str();
-        if text.is_ascii() {
+        if search::is_ascii(text) {
             return Identifier::from_raw(Cow::Borrowed(text), self.layout);
         }
         Identifier::written(Cow::Owned(rfc3987::to_uri(text).into_owned()), mapped_layout(self.parsed()))

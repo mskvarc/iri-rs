@@ -1,6 +1,6 @@
-use std::{format, string::String};
+use std::{format, string::String, vec::Vec};
 
-use crate::append::{Writer, append};
+use crate::append::{Writer, append, append_lowercase, append_normal_escapes};
 
 /// The lengths that cover every size class of the copy, its overlapping steps, and the call of `memcpy`.
 const LENGTHS: usize = if cfg!(miri) { 70 } else { 100 };
@@ -56,6 +56,21 @@ fn a_writer_never_grows() {
 }
 
 #[test]
+fn a_text_is_appended_in_lowercase() {
+    let text: String = ('@'..='\u{ff}').cycle().take(LENGTHS).collect();
+    for (len, _) in text.char_indices() {
+        let part = text.get(len..).unwrap();
+        let mut out = String::from("ABC");
+        append_lowercase(&mut out, part);
+        assert_eq!(out, format!("ABC{}", part.to_ascii_lowercase()));
+        let part = text.get(..len).unwrap();
+        let mut out = String::with_capacity(len);
+        append_lowercase(&mut out, part);
+        assert_eq!(out, part.to_ascii_lowercase());
+    }
+}
+
+#[test]
 fn a_slash_before_a_dot_is_seen_at_every_place() {
     let watch = |text: &str| Writer::with_room(text.len()).append::<true>(text);
     for len in (0..=LENGTHS).step_by(if cfg!(miri) { 7 } else { 1 }) {
@@ -84,5 +99,57 @@ fn an_appended_text_ends_where_its_memory_ends() {
         let mut out = String::with_capacity(text.len());
         append(&mut out, &text);
         assert_eq!(*out, *text);
+        let mut out = String::with_capacity(text.len());
+        append_normal_escapes(&mut out, &text);
+        assert_eq!(*out, *text);
+        let mut out = String::with_capacity(text.len());
+        append_lowercase(&mut out, &text);
+        assert_eq!(*out, *text);
     }
+}
+
+#[test]
+fn escapes_take_their_normal_form() {
+    for (text, expected) in [
+        ("", ""),
+        ("%41%5a%61%7A%30%39%2d%2E%5f%7e", "AZaz09-._~"),
+        ("%2f%c3%A9%3a%00%fF", "%2F%C3%A9%3A%00%FF"),
+        (
+            "caf\u{e9}%7e\u{65e5}\u{672c}\u{8a9e}%e6%97%a5 and a longer tail",
+            "caf\u{e9}~\u{65e5}\u{672c}\u{8a9e}%E6%97%A5 and a longer tail",
+        ),
+        // No valid text holds these.
+        ("%", "%"),
+        ("%4", "%4"),
+        ("%4g%g4%\u{e9}\u{e9}", "%4g%g4%\u{e9}\u{e9}"),
+        ("%%41", "%A"),
+    ] {
+        // The same escapes at every place of a step.
+        for before in (0..20).step_by(if cfg!(miri) { 6 } else { 1 }) {
+            for after in [0, 1, 17] {
+                let (before, after) = ("b".repeat(before), "\u{e9}".repeat(after));
+                let mut out = String::from("x");
+                append_normal_escapes(&mut out, &[before.as_str(), text, after.as_str()].concat());
+                assert_eq!(out, format!("x{before}{expected}{after}"), "{text:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_escape_takes_its_normal_form() {
+    for byte in 0..=u8::MAX {
+        let upper = format!("%{byte:02X}");
+        let unreserved = byte.is_ascii_alphanumeric() || b"-._~".contains(&byte);
+        let expected = if unreserved { String::from(char::from(byte)) } else { upper.clone() };
+        for text in [upper, format!("%{byte:02x}")] {
+            let mut out = String::new();
+            append_normal_escapes(&mut out, &text);
+            assert_eq!(out, expected, "{text}");
+        }
+    }
+    let every: Vec<String> = (0..=u8::MAX).map(|byte| format!("%{byte:02X}")).collect();
+    let mut out = String::new();
+    append_normal_escapes(&mut out, &every.concat());
+    assert_eq!(out.len(), 256 * 3 - 66 * 2);
 }

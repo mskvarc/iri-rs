@@ -15,10 +15,22 @@ use crate::{
     form::{Full, Reference},
     identifier::{
         Identifier,
-        normalize::{Normalized, SchemeBased, SyntaxBased},
+        normalize::{
+            Normalized,
+            SchemeBased,
+            Steps,
+            SyntaxBased,
+            glance::{Glance, glance},
+            pieces::{Pieces, is_plainly_normal, write_plain},
+        },
     },
     testing::{self, corpus::CORPUS, generator},
 };
+
+/// What the text of `reference` holds that its normal form may change.
+fn seen(reference: &Identifier<&str, Unicode, Reference>) -> Glance {
+    glance(reference.as_str(), reference.parsed().layout.authority_end())
+}
 
 /// An IRI reference of `text`.
 fn reference(text: &str) -> Identifier<&str, Unicode, Reference> {
@@ -546,7 +558,7 @@ proptest::proptest! {
         };
         let Ok(reference) = Identifier::<&str, Unicode, Reference>::parse(&text) else { return Ok(()) };
         for steps in [Steps::Syntax, Steps::Scheme] {
-            if is_plainly_normal(reference.parsed(), steps) {
+            if is_plainly_normal(reference.parsed(), steps, seen(&reference)) {
                 proptest::prop_assert!(Pieces::of(reference.parsed(), steps).is_unchanged(), "{} on {:?}", text, steps);
             }
         }
@@ -555,7 +567,6 @@ proptest::proptest! {
 
 #[test]
 fn the_plain_test_holds_for_plain_identifiers() {
-    use crate::identifier::normalize::{Steps, pieces::is_plainly_normal};
     for (text, syntax, scheme) in [
         ("http://example.com/a/b?q#f", true, true),
         ("http://example.com", true, false),
@@ -582,8 +593,57 @@ fn the_plain_test_holds_for_plain_identifiers() {
         ("//h", true, true),
     ] {
         let reference = reference(text);
-        assert_eq!(is_plainly_normal(reference.parsed(), Steps::Syntax), syntax, "{text}");
-        assert_eq!(is_plainly_normal(reference.parsed(), Steps::Scheme), scheme, "{text}");
+        assert_eq!(is_plainly_normal(reference.parsed(), Steps::Syntax, seen(&reference)), syntax, "{text}");
+        assert_eq!(is_plainly_normal(reference.parsed(), Steps::Scheme, seen(&reference)), scheme, "{text}");
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(testing::config(50_000))]
+
+    /// Two spellings of one sequence of characters, of which a few differ, so that the texts part and meet again at
+    /// every place, inside of an escape too.
+    #[test]
+    fn equivalence_is_equality_of_the_normal_forms(
+        heads in array::uniform2(select(&["http://a", "HTTP://A", "http://b", "http://u@a", "http://%61", "http:", "HTTP:", "", "//a", "//A:80"][..])),
+        spellings in collection::vec((0..9_usize, 0..3_usize, 0..3_usize), 0..=12),
+        tails in array::uniform2(select(&["", "", "?", "?q", "?%71", "#f", "?/../a", "a"][..])),
+    ) {
+        const SPELLINGS: [[&str; 3]; 9] = [
+            ["/", "/./", "/x/../"],
+            ["~", "%7E", "%7e"],
+            [".", "%2E", "%2e"],
+            ["%2F", "%2f", "/"],
+            ["\u{e9}", "%C3%A9", "%c3%a9"],
+            ["a", "%61", "A"],
+            ["a-longer-segment", "a-longer-segment", "a-longer-segmenT"],
+            ["/", "/", "/%2E/"],
+            ["..", ".", "%2E."],
+        ];
+        let spell = |head: &str, tail: &str, which: fn(&(usize, usize, usize)) -> usize| {
+            let path: String = spellings.iter().map(|spelling| SPELLINGS[spelling.0][which(spelling)]).collect();
+            [head, "/", &path, tail].concat()
+        };
+        let (a, b) = (spell(heads[0], tails[0], |spelling| spelling.1), spell(heads[1], tails[1], |spelling| spelling.2));
+        let parse = Identifier::<&str, Unicode, Reference>::parse;
+        if let (Ok(a), Ok(b)) = (parse(&a), parse(&b)) {
+            proptest::prop_assert_eq!(a.equivalent(&b), a.normalized() == b.normalized(), "{} and {}", a, b);
+            proptest::prop_assert_eq!(b.equivalent(&a), a.equivalent(&b), "{} and {}", b, a);
+        }
+    }
+
+    /// A text that [`write_plain`] writes in place takes the form that its pieces give.
+    #[test]
+    fn a_plain_authority_takes_the_form_of_its_pieces(text in generator::identifiers()) {
+        if let Ok(identifier) = Identifier::<&str, Unicode, Reference>::parse(&text) {
+            for steps in [Steps::Syntax, Steps::Scheme] {
+                if let Some((written, layout)) = write_plain(identifier.parsed(), steps, seen(&identifier)) {
+                    let mut expected = String::new();
+                    let expected_layout = Pieces::of(identifier.parsed(), steps).write(&mut expected);
+                    proptest::prop_assert_eq!((&written, layout), (&expected, expected_layout), "{} {:?}", text, steps);
+                }
+            }
+        }
     }
 }
 

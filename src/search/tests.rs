@@ -1,8 +1,8 @@
 use std::vec::Vec;
 
-#[cfg(feature = "alloc")]
-use crate::search::common_prefix;
 use crate::search::{self, before, contains, count, find, rfind, same};
+#[cfg(feature = "alloc")]
+use crate::search::{common_prefix, is_ascii};
 
 /// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each set of up to two positions, and
 /// bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20, with at most one
@@ -94,6 +94,19 @@ fn common_prefix_agrees_with_iterators() {
                 if cfg!(miri) {
                     break;
                 }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn is_ascii_agrees_with_the_method_of_str() {
+    for len in (0..=150).step_by(if cfg!(miri) { 13 } else { 1 }) {
+        for beyond in ["", "\u{80}", "\u{e9}", "\u{10ffff}", "\u{7f}"] {
+            for at in 0..=len {
+                let text = [&"a".repeat(at), beyond, &"a".repeat(len - at)].concat();
+                assert_eq!(is_ascii(&text), text.is_ascii(), "{text}");
             }
         }
     }
