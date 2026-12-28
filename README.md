@@ -39,7 +39,7 @@ A URI names a resource, such as `https://example.org/a/b?q#f`, and an IRI is a U
 - Each component has its own type, which checks its rule once. You build and edit an identifier from checked components, so those calls return no error.
 - `==` compares the text as written, so you can look up a `HashMap<Iri, _>` with a `&str`. The equivalence of RFC 3986 is a separate method, `equivalent()`, and a normal form has a type of its own.
 - If a text isn't an identifier, the error has the reason and the byte offset.
-- The scanner checks a text in one pass, with NEON on AArch64 and SSE2, SSSE3 or AVX2 on x86-64. Other targets get a portable version.
+- The scanner checks a text in one pass, with NEON on AArch64 and SSE2, SSSE3 or AVX2 on x86-64. On AArch64, and on x86-64 with AVX2 and BMI2, it classifies up to 64 bytes at once and finds the components of most texts with a few bit operations. Other targets get a portable version.
 
 ## Usage
 
@@ -252,7 +252,7 @@ The default feature is `std`. With default features off, the crate builds on `co
 
 | Feature | Default | Enables |
 |---|---|---|
-| `std` | yes | Runtime detection of SSSE3 and AVX2 on x86-64, and `alloc` |
+| `std` | yes | Runtime detection of SSSE3, AVX2 and the bit manipulation extensions on x86-64, and `alloc` |
 | `alloc` | yes | Owned storage, `compose()` and the setters, `encode()` of the components, resolution, relativisation, normalisation, `equivalent()`, the mappings and serde of owned values |
 | `idna` | no | `to_uri_with_idna_host()` and `to_iri_with_idna_host()` |
 | `serde` | no | `Serialize` and `Deserialize`. `Iri<Cow<'_, str>>` borrows from the input where it can, with `#[serde(borrow)]` on its field, and `Iri<&str>` borrows or fails. Deserialising a `Normalized` normalises the value. It turns on the `serde` feature of urn-rs where urn-rs is built, so the `Urn` that `urn()` gives serialises too |
@@ -268,8 +268,8 @@ The conversions with `http::Uri` go component by component, so a scheme, an auth
 ## Correctness
 
 - No text makes a parse or an accessor panic. An operation panics only where its result would be 4 GiB or longer, which is more than an identifier holds.
-- The SIMD kernels are safe code. Outside the tests, `unsafe` is in the calls that start a kernel, after a check that the CPU has the instructions it needs, and in `parse_bytes()`, where bytes that the scan found to be ASCII become a `str`.
-- Every kernel returns what the table kernel returns. Each is tested against it on every character class, and a fuzz target compares them the same way.
+- Outside the tests, `unsafe` has four uses. It starts a SIMD kernel, after a check that the CPU has the instructions it needs. It loads vectors in the scan of a whole text without a bounds check, always from inside the text, which a test with unreadable memory on both sides of the text confirms. It slices a component after a test of both ends. And `parse_bytes()` takes bytes that the scan found to be ASCII as a `str`.
+- Every kernel returns what the portable code returns. Each class skip is tested against the byte table on every character class, the scan of a whole text against the scanner of constant evaluation, and a fuzz target compares them the same way.
 - Resolution is tested against a reference written from the text of RFC 3986. Each operation is compared with iri-rs 4.1.1 on generated input, and acceptance with oxiri, fluent-uri and iri-string. Each intended difference is listed with its reason, and each disagreement with another parser with the clause of the RFC that decides it.
 - The test cases of three other projects check resolution, and those of the web-platform-tests check international domain names, each with the result its suite expects. CI also runs the comparisons on about 2.9 million real URLs and IRIs.
 - No result depends on a feature.

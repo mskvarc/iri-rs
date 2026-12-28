@@ -1,6 +1,8 @@
 //! The NEON nibble-lookup kernel, and the kernel onward, which also passes escapes, and in an IRI the bytes beyond
 //! ASCII that their lead byte settles.
 
+pub(crate) mod whole;
+
 use core::arch::aarch64::{
     uint8x16_t,
     vandq_u8,

@@ -3,7 +3,10 @@
 pub(crate) use crate::scan::kernels::scalar::no_onward as onward;
 use crate::scan::{
     class::is,
-    kernels::scalar::{LONG_FROM, short, swar},
+    kernels::{
+        Ends,
+        scalar::{LONG_FROM, short, swar},
+    },
 };
 
 /// The class-skip kernel. A stop at the first byte costs one table lookup, the table runs below [`LONG_FROM`] remaining
@@ -19,6 +22,12 @@ pub(crate) fn runtime<const K: u8>(bytes: &[u8], start: usize) -> usize {
     } else {
         swar::<K>(bytes, start)
     }
+}
+
+/// The whole-text scan, which leaves every text to the scanner.
+#[inline]
+pub(crate) const fn whole<const U: bool>(_bytes: &[u8]) -> Ends {
+    Ends::UNSETTLED
 }
 
 /// Checks the kernel onward over the class `K` from `start`: it leaves every escape and character beyond ASCII to the

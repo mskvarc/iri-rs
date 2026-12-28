@@ -11,8 +11,13 @@ use crate::scan::kernels::simd::beyond::assert_onward;
 use crate::scan::kernels::simd::x86_64;
 use crate::scan::{
     class::is,
-    kernels::scalar::{LONG_FROM, short},
+    kernels::{
+        Ends,
+        scalar::{LONG_FROM, short},
+    },
 };
+#[cfg(all(target_arch = "x86_64", feature = "std"))]
+use core::sync::atomic::{AtomicU8, Ordering};
 
 /// The class-skip kernel of the run-time scanner. A stop at the first byte costs one table lookup. On `aarch64` the
 /// NEON kernel runs from there on any input of 16 bytes or more, with one load of the input's last 16 bytes for a short
@@ -97,6 +102,75 @@ fn wide<const K: u8>(bytes: &[u8], start: usize) -> usize {
         // SAFETY: the `cfg` on this module guarantees SSE2, which the kernel enables.
         unsafe { x86_64::sse2::<K>(bytes, start) }
     }
+}
+
+/// The whole-text scan of a text of 1 to [`Ends::LONGEST`] bytes, on `aarch64` with NEON. With `U` it takes
+/// characters beyond ASCII, and the bytes must be UTF-8.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub(crate) fn whole<const U: bool>(bytes: &[u8]) -> Ends {
+    // SAFETY: the `cfg` on this module guarantees NEON, which the scan enables.
+    unsafe { aarch64::whole::whole::<U>(bytes) }
+}
+
+/// The whole-text scan of a text of 1 to [`Ends::LONGEST`] bytes, on `x86_64` with AVX2 and the bit manipulation
+/// extensions. A CPU without them leaves every text to the scanner. With `U` it takes characters beyond ASCII, and the
+/// bytes must be UTF-8.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn whole<const U: bool>(bytes: &[u8]) -> Ends {
+    if avx2_and_bmi() {
+        // SAFETY: `avx2_and_bmi()` holds only where every feature of the scan is enabled at compile time or detected at
+        // run time.
+        unsafe { x86_64::whole::whole::<U>(bytes) }
+    } else {
+        Ends::UNSETTLED
+    }
+}
+
+/// Whether the target enables every feature of the whole-text scan on `x86_64`.
+#[cfg(target_arch = "x86_64")]
+const AVX2_AND_BMI: bool = cfg!(all(
+    target_feature = "avx2",
+    target_feature = "bmi1",
+    target_feature = "bmi2",
+    target_feature = "lzcnt",
+    target_feature = "popcnt"
+));
+
+/// Whether the CPU has AVX2, BMI1, BMI2, LZCNT and POPCNT: known at compile time where the target enables them, and
+/// detected once at run time otherwise. `std` caches each feature by itself, so asking for five takes five tests, and one
+/// byte holds the answer for all of them.
+#[cfg(all(target_arch = "x86_64", feature = "std"))]
+#[inline]
+fn avx2_and_bmi() -> bool {
+    /// 0 before the first call, and then 1 without the features and 2 with them.
+    static DETECTED: AtomicU8 = AtomicU8::new(0);
+
+    #[cold]
+    #[inline(never)]
+    fn detect() -> bool {
+        let found = std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("lzcnt")
+            && std::is_x86_feature_detected!("popcnt");
+        DETECTED.store(1 + u8::from(found), Ordering::Relaxed);
+        found
+    }
+
+    AVX2_AND_BMI
+        || match DETECTED.load(Ordering::Relaxed) {
+            0 => detect(),
+            found => found == 2,
+        }
+}
+
+/// Whether the CPU has AVX2, BMI1, BMI2, LZCNT and POPCNT, known only at compile time without `std`.
+#[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+#[inline]
+const fn avx2_and_bmi() -> bool {
+    AVX2_AND_BMI
 }
 
 /// Checks every SIMD kernel the CPU has over the class `K` from `start` against the table, and every kernel onward

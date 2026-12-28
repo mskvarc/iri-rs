@@ -1,9 +1,10 @@
-//! The SIMD skip kernels.
+//! The SIMD kernels: the class skips, and the whole-text scan of [`whole`](self::whole).
 //!
-//! The kernels are safe `#[target_feature]` functions that load their bytes with safe `u64` reads of one checked chunk,
-//! so they hold no raw pointer, no `transmute` and no unchecked indexing. The only unsafe operation is the call of a
-//! kernel, and `dispatch` alone makes it. Every kernel returns what the table kernel returns. The module exists only on
-//! little-endian `aarch64` with NEON and on `x86_64` with SSE2.
+//! The skip kernels are safe `#[target_feature]` functions that load their bytes with safe `u64` reads of one checked
+//! chunk, so they hold no raw pointer, no `transmute` and no unchecked indexing. Every one returns what the table kernel
+//! returns. The whole-text scan loads without a bounds check, always inside the text, because each check costs it a
+//! branch and it makes many loads at places that it has just computed. `dispatch` alone calls the kernels, which is unsafe
+//! for the CPU features they need. The module exists only on little-endian `aarch64` with NEON and on `x86_64` with SSE2.
 #![expect(
     clippy::indexing_slicing,
     reason = "each index is below a length checked before it, or is computed at compile time"
@@ -13,12 +14,13 @@
 mod aarch64;
 mod beyond;
 mod dispatch;
+mod whole;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 
 #[cfg(any(test, iri_rs_fuzzing))]
 pub(crate) use crate::scan::kernels::simd::dispatch::assert_agree;
-pub(crate) use crate::scan::kernels::simd::dispatch::{onward, runtime};
+pub(crate) use crate::scan::kernels::simd::dispatch::{onward, runtime, whole};
 use crate::scan::{class::CLASS, kernels::simd::beyond::run_classes};
 
 /// The nibble tables of a class. A byte is in the class when `low[b & 15] & high[b >> 4] != 0`. Bit `h` of `low[l]` is

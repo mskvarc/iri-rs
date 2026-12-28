@@ -2,6 +2,8 @@
 //! input shorter than 32 bytes. The SSSE3 and AVX2 kernels onward also pass escapes, and in an IRI the bytes beyond
 //! ASCII that their lead byte settles.
 
+pub(crate) mod whole;
+
 use core::arch::x86_64::{
     __m128i,
     __m256i,

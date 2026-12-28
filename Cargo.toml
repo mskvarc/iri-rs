@@ -21,7 +21,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["std"]
-# Run-time detection of SSSE3 and AVX2 on x86_64, here and in pct, urn-rs and memchr.
+# Run-time detection of SSSE3, AVX2 and the bit manipulation extensions on x86_64, here and in pct, urn-rs and memchr.
 std = ["alloc", "memchr/std", "pct/std", "urn-rs/std"]
 # Owned storage, `compose` and the setters, `encode` of the components, resolution, relativisation, normalisation,
 # `equivalent()`, the mappings and serde of owned values.
@@ -58,6 +58,7 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 fluent-uri = "=0.4.1"
 iri-rs-4 = { package = "iri-rs", version = "=4.1.1", features = ["idna"] }
 iri-string = "=0.7.16"
+libc = "0.2.192"
 oxiri = "=0.3.1"
 proptest = "1.12.0"
 serde = { version = "1.0.230", features = ["derive"] }

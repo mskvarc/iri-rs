@@ -550,6 +550,7 @@ dependencies = [
  "idna",
  "iri-rs 4.1.1",
  "iri-string",
+ "libc",
  "memchr",
  "oxiri",
  "pct 5.1.0",

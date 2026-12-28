@@ -41,7 +41,8 @@
 //!
 //! # Features
 //!
-//! - `std` (default) turns on `alloc` and the run-time detection of SSSE3 and AVX2 on `x86_64`.
+//! - `std` (default) turns on `alloc` and the run-time detection of SSSE3, AVX2 and the bit manipulation extensions on
+//!   `x86_64`.
 //! - `alloc` gives owned storage, `compose()` and the setters, `encode()` of the components, resolution,
 //!   relativisation, normalisation, `equivalent()`, the mappings and serde of owned values.
 //! - `idna` gives `to_uri_with_idna_host()` and `to_iri_with_idna_host()`.

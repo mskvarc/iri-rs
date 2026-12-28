@@ -8,7 +8,7 @@ use core::str::FromStr;
 use core::{ops::Deref, str};
 
 use crate::{
-    charset::{Ascii, Charset},
+    charset::Charset,
     error::{Reason, SyntaxError},
     form::Form,
     identifier::Identifier,
@@ -71,7 +71,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// error type, and `text` is dropped. `try_from` of a `String` gives a rejected one back.
     #[inline]
     pub fn parse(text: S) -> Result<Identifier<S, C, F>, SyntaxError> {
-        match runtime::scan::<C, F, Checked>(&text) {
+        match runtime::parse::<C, F>(text.as_bytes()) {
             Ok(layout) => Ok(Identifier::from_raw(text, layout)),
             Err(error) => Err(error),
         }
@@ -129,9 +129,9 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     }
 
     /// Parses `bytes` as UTF-8 and as the production of `C` and `F` at once, accepting what [`str::from_utf8`] and then
-    /// [`parse`](Identifier::parse) accept. Bytes that are all ASCII take one scan and no UTF-8 check, because the scan
-    /// of a URI accepts no byte from `0x80` up. Other bytes are checked as UTF-8 and then parsed, after that scan, so
-    /// where most texts hold characters beyond ASCII the two calls are faster.
+    /// [`parse`](Identifier::parse) accept. Bytes that are all ASCII take no UTF-8 check, and in most texts the scan
+    /// that finds the components also finds them to be ASCII. Other bytes are checked as UTF-8 and then parsed, after that
+    /// scan, so where most texts hold characters beyond ASCII the two calls are faster.
     ///
     /// ```
     /// use iri_rs::{Iri, error::Reason};
@@ -149,19 +149,21 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     /// Otherwise the error that `parse` of the text gives.
     #[inline]
     pub fn parse_bytes(bytes: &'a [u8]) -> Result<Identifier<&'a str, C, F>, SyntaxError> {
-        match runtime::scan_bytes::<Ascii, F, Checked>(bytes) {
-            Ok(layout) => {
-                debug_assert!(bytes.is_ascii(), "the scan of a URI accepted a byte from 0x80 up");
-                // SAFETY: the checked scan of `Ascii` rejects every byte from `0x80` up (`Reason::NotAscii`), so the
-                // bytes it accepts are ASCII, which is UTF-8.
-                #[expect(unsafe_code, reason = "bytes that the scan of a URI accepts are ASCII")]
-                let text = unsafe { str::from_utf8_unchecked(bytes) };
-                Ok(Identifier::from_raw(text, layout))
-            }
-            Err(_) => match str::from_utf8(bytes) {
+        let layout = runtime::settled_uri::<F>(bytes);
+        if layout.is_none() && !bytes.is_ascii() {
+            return match str::from_utf8(bytes) {
                 Ok(text) => Identifier::parse(text),
                 Err(error) => Err(SyntaxError::new(error.valid_up_to(), Reason::InvalidUtf8)),
-            },
+            };
+        }
+        debug_assert!(bytes.is_ascii(), "the scan of a URI settled a byte from 0x80 up");
+        // SAFETY: the scan of a URI settles no text with a byte from `0x80` up, and where it settled nothing the bytes were
+        // tested just now, so they are ASCII, which is UTF-8.
+        #[expect(unsafe_code, reason = "bytes that the scan of a URI settles, or that a test found to be ASCII")]
+        let text = unsafe { str::from_utf8_unchecked(bytes) };
+        match layout {
+            Some(layout) => Ok(Identifier::from_raw(text, layout)),
+            None => Identifier::parse(text),
         }
     }
 }
@@ -202,7 +204,7 @@ impl<C: Charset, F: Form> TryFrom<String> for Identifier<String, C, F> {
 
     #[inline]
     fn try_from(text: String) -> Result<Identifier<String, C, F>, ParseError<String>> {
-        match runtime::scan::<C, F, Checked>(&text) {
+        match runtime::parse::<C, F>(text.as_bytes()) {
             Ok(layout) => Ok(Identifier::from_raw(text, layout)),
             Err(error) => Err(ParseError::new(text, production::<C, F>(), error)),
         }

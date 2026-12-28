@@ -1,0 +1,914 @@
+//! The whole-text scan: the components of a text from questions about all of its bytes at once.
+//!
+//! The grammar takes a text component by component, and where each one ends differs from text to text, so a CPU mispredicts
+//! a branch for most of them. This scan asks what a vector can answer in the same few instructions for every text.
+//!
+//! 1. Is the text *plain*, with nothing but the bytes of a path? Then it has no query, no fragment, no escape and no
+//!    character beyond ASCII. The lookup that answers this also marks `/`, `:` and `@` ([`PLAIN`]), and the first `/` ends
+//!    the authority.
+//! 2. Where are the `?`, `#` and `%` of any other text ([`TEXT`])? The first bits of their bitmaps end the path and the
+//!    query, and one shift of the bitmap of the hex digits checks every escape.
+//!
+//! The classes of the components nest, `reg-name` in `userinfo` in the path in the query. So a byte that a query may hold
+//! is right wherever the delimiters put it, and only the scheme, the `:` and `@` of the authority, a second `#` and the
+//! escapes need a check of their own.
+//!
+//! The answer is an [`Ends`]. It holds the layout that the grammar finds, or the fault that the grammar reports, or nothing
+//! where the grammar has to decide, as for an `IPv4address` in an IP literal, a private use character or a fault in the
+//! authority. The loads take no bounds check, and every one lies inside the text.
+//!
+//! [`whole_scan`] writes the scan once for each level of the CPU, over the functions that the module of the level defines.
+//! A `Half` is 32 bytes of the text or of their classes, and a mask of a `Half` or of 16 bytes holds `1 << SHIFT` or
+//! `1 << SHIFT16` equal bits for each byte.
+//!
+//! | Function | Result |
+//! |---|---|
+//! | `load`, `load64` | 32 bytes, or 64 as two halves, from an offset |
+//! | `partial` | a text of 16 to 31 bytes, filled up with [`FILL`] |
+//! | `head` | the first 32 bytes, and how many of them the second 16 repeat in a shorter text |
+//! | `tail` | what `head` leaves of a text of up to 64 bytes, which may repeat bytes |
+//! | `classify`, `classify16` | the classes of the bytes in [`Nibbles`] |
+//! | `least`, `all` | the smaller class of each byte pair, and whether no class is 0 |
+//! | `marks`, `zeros` | the mask of the marks of [`PLAIN`], with one bit more where it has room, and that of the classes 0 |
+//! | `delimiters` | the bitmaps of the marks of [`TEXT`] in two halves, the second at an offset |
+//! | `members`, `equal` | the same for the classes that are not 0, and for one byte |
+//! | `settled` | the classes with those of the bytes beyond ASCII made not 0 |
+//! | `doubtful` | whether a lead byte alone does not settle its character ([`PAIRS`]) |
+//! | `suspect` | whether a pair of [`PAIRS`] stands at the same place of two halves |
+//! | `single`, `equal16`, `zeros16` | a text of 1 to 16 bytes, filled up, and masks of it |
+
+use crate::{
+    charset::Unicode,
+    scan::{
+        authority::at_sign_follows,
+        class::{CLASS, PATH, QUERY},
+        kernels::{Ends, simd::Nibbles},
+        runtime,
+    },
+    word::ONES,
+};
+
+/// The nibble tables of the bytes in `set`, with a mark on three of them. `low[b & 15] & high[b >> 4]` is not 0 exactly
+/// where `b` is in the set, and it holds the bit of a mark exactly where `b` is the byte of the mark. The other bits each
+/// stand for one set of low nibbles, and a high nibble takes the bits of every such set within its own. Their evaluation
+/// fails where the set needs more bits than the marks leave, or where the tables differ from the set on any byte.
+const fn marked(set: &[bool; 256], marks: [(u8, u8); 3]) -> Nibbles {
+    let mut rows = [0_u16; 16];
+    let mut byte = 0;
+    while byte < 256 {
+        if set[byte] {
+            rows[byte >> 4] |= 1 << (byte & 15);
+        }
+        byte += 1;
+    }
+    let mut taken = marks[0].1 | marks[1].1 | marks[2].1;
+    let mut columns = [0_u16; 8];
+    let mut tables = Nibbles { low: [0; 16], high: [0; 16] };
+    // The small sets come first, so that a larger one can be the union of them.
+    let mut size = 1;
+    while size <= 16 {
+        let mut high = 0;
+        while high < 16 {
+            let row = rows[high];
+            if row.count_ones() == size {
+                let mut covered = 0;
+                let mut bit = 0;
+                while bit < 8 {
+                    if columns[bit] != 0 && columns[bit] & !row == 0 {
+                        covered |= columns[bit];
+                        tables.high[high] |= 1 << bit;
+                    }
+                    bit += 1;
+                }
+                if covered != row {
+                    assert!(taken != u8::MAX, "the set takes more bits than the marks leave");
+                    let bit = taken.trailing_ones() as usize;
+                    taken |= 1 << bit;
+                    columns[bit] = row;
+                    tables.high[high] = 1 << bit;
+                }
+            }
+            high += 1;
+        }
+        size += 1;
+    }
+    let mut low = 0;
+    while low < 16 {
+        let mut bit = 0;
+        while bit < 8 {
+            tables.low[low] |= ((columns[bit] >> low & 1) as u8) << bit;
+            bit += 1;
+        }
+        low += 1;
+    }
+    let mut index = 0;
+    while index < 3 {
+        let (byte, bit) = marks[index];
+        tables.low[(byte & 15) as usize] |= bit;
+        tables.high[(byte >> 4) as usize] |= bit;
+        index += 1;
+    }
+    let mut byte = 0;
+    while byte < 256 {
+        let class = tables.low[byte & 15] & tables.high[byte >> 4];
+        assert!((class != 0) == set[byte], "the tables follow the set");
+        let mut index = 0;
+        while index < 3 {
+            assert!(
+                (class & marks[index].1 != 0) == (byte == marks[index].0 as usize),
+                "a mark stands for its byte alone"
+            );
+            index += 1;
+        }
+        byte += 1;
+    }
+    tables
+}
+
+/// The bytes of `class`, and `more`.
+const fn set(class: u8, more: &[u8]) -> [bool; 256] {
+    let mut set = [false; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        set[byte] = CLASS[byte] & class != 0;
+        byte += 1;
+    }
+    let mut index = 0;
+    while index < more.len() {
+        set[more[index] as usize] = true;
+        index += 1;
+    }
+    set
+}
+
+/// The bytes of a path but `%`, with a mark on `/`, `:` and `@` in the bits 5, 6 and 7. Every other class is below
+/// `0x20`.
+pub(crate) const PLAIN: Nibbles = marked(&set(PATH, b""), [(b'/', 0x20), (b':', 0x40), (b'@', 0x80)]);
+
+/// The bytes of a query and `#` and `%`, with a mark on `?`, `#` and `%` in the bits 7, 5 and 3. Bit 0 marks nothing.
+pub(crate) const TEXT: Nibbles = marked(&set(QUERY, b"#%"), [(b'?', 0x80), (b'#', 0x20), (b'%', 0x08)]);
+
+/// The byte that fills a register past the end of a short text: plain, unmarked, a byte of a scheme and no hex digit.
+pub(crate) const FILL: u8 = b'z';
+
+/// The nibble tables of pairs of adjacent bytes. A pair is in the set where the four entries of its nibbles share a bit.
+pub(crate) struct Pairs {
+    /// For the first byte.
+    pub(crate) first: Nibbles,
+    /// For the second byte.
+    pub(crate) second: Nibbles,
+}
+
+/// The pairs of bytes in UTF-8 that belong to a character which may be no `ucschar` (RFC 3987 section 2.2). The lead bytes
+/// `0xC3` to `0xED` settle their character. For the others these pairs hold the C1 controls, the private use characters,
+/// U+FDC0 to U+FDFF, U+FFC0 to U+FFFF and U+E0000 to U+EFFFF. A character that ends in `0xBF` and `0xBE` or `0xBF` may be
+/// one of the last two code points of a plane.
+pub(crate) const PAIRS: Pairs = {
+    /// Every continuation byte, by its high nibble.
+    const CONTINUATION: u16 = 0x0F00;
+    /// Every low nibble.
+    const ANY: u16 = 0xFFFF;
+    // The high and the low nibbles of the first byte, then those of the second.
+    let rows: [[u16; 4]; 7] = [
+        [1 << 0xC, 1 << 0x2, 1 << 0x8 | 1 << 0x9, ANY],
+        [1 << 0xE, 1 << 0xE, CONTINUATION, ANY],
+        [1 << 0xE, 1 << 0xF, 1 << 0x8 | 1 << 0x9, ANY],
+        [1 << 0xE, 1 << 0xF, 1 << 0xA, 0x000F],
+        [1 << 0xE, 1 << 0xF, 1 << 0xB, 1 << 0x7 | 1 << 0xF],
+        [1 << 0xF, 1 << 0x3 | 1 << 0x4, CONTINUATION, ANY],
+        [1 << 0xB, 1 << 0xF, 1 << 0xB, 1 << 0xE | 1 << 0xF],
+    ];
+    let mut pairs = Pairs {
+        first: Nibbles { low: [0; 16], high: [0; 16] },
+        second: Nibbles { low: [0; 16], high: [0; 16] },
+    };
+    let mut row = 0;
+    while row < rows.len() {
+        let mut nibble = 0;
+        while nibble < 16 {
+            pairs.first.high[nibble] |= ((rows[row][0] >> nibble & 1) as u8) << row;
+            pairs.first.low[nibble] |= ((rows[row][1] >> nibble & 1) as u8) << row;
+            pairs.second.high[nibble] |= ((rows[row][2] >> nibble & 1) as u8) << row;
+            pairs.second.low[nibble] |= ((rows[row][3] >> nibble & 1) as u8) << row;
+            nibble += 1;
+        }
+        row += 1;
+    }
+    pairs
+};
+
+impl Ends {
+    /// The ends of the components of a text.
+    #[inline]
+    pub(crate) const fn new(scheme: usize, authority: usize, path: usize, query: usize) -> Ends {
+        Ends {
+            front: scheme as u64 | (authority as u64) << 32,
+            back: path as u64 | (query as u64) << 32,
+        }
+    }
+
+    /// The ends of a text from those of its rest from `authority` on, where the rest settled as a relative reference.
+    #[inline]
+    pub(crate) const fn after(self, scheme: usize, authority: usize) -> Ends {
+        if self.front & Ends::OPEN != 0 {
+            return Ends::UNSETTLED;
+        }
+        Ends {
+            front: scheme as u64 | (authority as u64) << 32,
+            back: self.back + (authority as u64 | (authority as u64) << 32),
+        }
+    }
+}
+
+/// A text of `N` bytes or more. Only [`new`](AtLeast::new) makes one, so a function that takes it can load from the first
+/// and the last `N` bytes without a test of its own.
+#[derive(Clone, Copy)]
+pub(crate) struct AtLeast<'a, const N: usize>(&'a [u8]);
+
+impl<'a, const N: usize> AtLeast<'a, N> {
+    /// `bytes`, where they are `N` or more.
+    #[inline]
+    pub(crate) const fn new(bytes: &'a [u8]) -> Option<AtLeast<'a, N>> {
+        if bytes.len() < N { None } else { Some(AtLeast(bytes)) }
+    }
+
+    /// The text.
+    #[inline]
+    pub(crate) const fn bytes(self) -> &'a [u8] {
+        self.0
+    }
+}
+
+/// The 8 bytes from `at` as a little-endian number.
+///
+/// # Safety
+///
+/// `at + 8` is at most the length of `bytes`.
+#[inline]
+#[expect(unsafe_code, reason = "a load inside the text without a bounds check")]
+unsafe fn eight(bytes: &[u8], at: usize) -> u64 {
+    debug_assert!(at + 8 <= bytes.len(), "the caller keeps the load inside the text");
+    // SAFETY: the caller keeps the offset inside the text.
+    let from = unsafe { bytes.as_ptr().add(at) };
+    // SAFETY: the caller has 8 bytes from there, and the read needs no alignment.
+    u64::from_le(unsafe { from.cast::<u64>().read_unaligned() })
+}
+
+/// The first 8 bytes of a text as a little-endian number, or 0 for a shorter one.
+#[inline]
+#[expect(unsafe_code, reason = "a load after a test of the length")]
+pub(crate) fn first_word(bytes: &[u8]) -> u64 {
+    if bytes.len() < 8 {
+        return 0;
+    }
+    // SAFETY: the text has 8 bytes.
+    unsafe { eight(bytes, 0) }
+}
+
+/// A text of 1 to 16 bytes as two little-endian numbers, filled up with [`FILL`].
+#[inline]
+#[expect(unsafe_code, reason = "loads after a test of the length")]
+pub(crate) fn short(bytes: &[u8]) -> (u64, u64) {
+    /// [`FILL`] in every byte.
+    const FILLING: u64 = FILL as u64 * ONES;
+    let len = bytes.len();
+    if len >= 8 {
+        // SAFETY: the text has 8 bytes.
+        let head = unsafe { eight(bytes, 0) };
+        // SAFETY: the text has 8 bytes.
+        let tail = unsafe { eight(bytes, len - 8) };
+        // The bytes of `tail` that `head` lacks. Shifts by 0 to 56 bits keep a text of 8 bytes, which has none, exact.
+        let bits = 8 * (len & 7);
+        return (head, if len == 16 { tail } else { tail >> 8 >> (56 - bits) | FILLING << bits });
+    }
+    let word = match (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        (Some(head), Some(tail)) => u64::from(u32::from_le_bytes(*head)) | u64::from(u32::from_le_bytes(*tail)) << (8 * (len - 4)),
+        // The first, the middle and the last of 1 to 3 bytes are all of them.
+        _ => u64::from(bytes[0]) | u64::from(bytes[len / 2]) << (8 * (len / 2)) | u64::from(bytes[len - 1]) << (8 * (len - 1)),
+    };
+    (word | FILLING << (8 * len), FILLING)
+}
+
+/// The end of the scheme of a text whose first 8 bytes are `word`, where that is `https`, `http` or `file` with `//` after
+/// it, or 0.
+#[inline]
+pub(crate) const fn hierarchical(word: u64) -> usize {
+    let seven = word & 0x00FF_FFFF_FFFF_FFFF;
+    if word == u64::from_le_bytes(*b"https://") {
+        6
+    } else if seven == u64::from_le_bytes(*b"http://\0") || seven == u64::from_le_bytes(*b"file://\0") {
+        5
+    } else {
+        0
+    }
+}
+
+/// Whether a text whose first 8 bytes are `word` starts with `urn:` and has no authority.
+#[inline]
+pub(crate) const fn is_urn(word: u64) -> bool {
+    word & 0xFFFF_FFFF == u64::from_le_bytes(*b"urn:\0\0\0\0") && word >> 32 & 0xFF != b'/' as u64
+}
+
+/// The end of the authority from `start` of a text whose bytes are allowed, where the path starts by `limit` at the
+/// latest, or 0 where the authority breaks its rule. `stops` marks each `/`, `:` and `@` of the first 32 bytes from `start`
+/// on, with `1 << SHIFT` bits per byte.
+pub(crate) fn authority<const SHIFT: u32>(bytes: &[u8], start: usize, mut stops: u64, limit: usize) -> usize {
+    let mut host = start;
+    // Whether a `:` with more than a port after it needs an `@` to make it a part of the user info.
+    let mut open = false;
+    loop {
+        let at = (stops.trailing_zeros() >> SHIFT) as usize;
+        if at >= limit || at < 32 && bytes[at] == b'/' {
+            return if open { 0 } else { at.min(limit) };
+        }
+        // A host of 32 bytes or more, or one that ends there, is left to the kernels of the class skips.
+        if at >= 31 {
+            return runtime::authority::<Unicode>(bytes, start).unwrap_or(0);
+        }
+        if bytes[at] == b'@' {
+            if host != start {
+                return 0;
+            }
+            host = at + 1;
+            open = false;
+        } else {
+            let end = port(bytes, at + 1);
+            if end >= limit || bytes[end] == b'/' {
+                return if open { 0 } else { end };
+            }
+            if host != start {
+                return 0;
+            }
+            open = true;
+        }
+        stops &= u64::MAX << (at << SHIFT) << (1 << SHIFT);
+    }
+}
+
+/// The end of the digits from `start`.
+#[inline]
+pub(crate) const fn port(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    end
+}
+
+/// The fault at `at`, the first one of a text, as the grammar reports it, or nothing where the authority before it has to be
+/// read. `stop` is the first `/`, `:` or `@` from `start`, or at least 64 or the length of the text where there is none
+/// before.
+#[cold]
+#[inline(never)]
+pub(crate) fn fault(bytes: &[u8], scheme: usize, start: usize, stop: usize, path_end: usize, query_end: usize, at: usize) -> Ends {
+    let end = stop.min(path_end);
+    if path_end < start {
+        return Ends::UNSETTLED;
+    }
+    // The numbers of the components in [`Ends::fault`].
+    let component: u64 = if start == scheme || end < at && end <= 64 && matches!(bytes[end], b'/' | b'?' | b'#') {
+        if at < path_end {
+            0
+        } else if at < query_end {
+            1
+        } else {
+            2
+        }
+    } else if start <= at && at < end && bytes[start] != b'[' {
+        // No `:` and no `@` comes before the fault, so it lies in the first part of the authority, which an `@` makes the
+        // user info.
+        let is_host = matches!(bytes.get(end), None | Some(b'/' | b'?' | b'#')) || !at_sign_follows(bytes, at);
+        if is_host { 3 } else { 4 }
+    } else {
+        return Ends::UNSETTLED;
+    };
+    Ends {
+        front: Ends::OPEN | scheme as u64,
+        back: at as u64 | component << 32,
+    }
+}
+
+/// Whether the byte at `at`, which no component may hold, lies in the first part of an authority from `start`, with no
+/// other fault before it. The scan then needs no bitmap to report it. `stop` is as for [`fault`], and `at` may lie past the
+/// text, where there is no such byte.
+#[inline]
+pub(crate) fn in_host(bytes: &[u8], start: usize, stop: usize, at: usize) -> bool {
+    at < stop
+        && bytes
+            .get(start..at)
+            .is_some_and(|before| before.iter().all(|&byte| byte < 0x80 && !matches!(byte, b'?' | b'#' | b'%')))
+}
+
+/// Whether the `len` bytes after the `[` of an IP literal are an `IPv6address` (RFC 3986 section 3.2.2) without an
+/// `IPv4address`, from the bitmaps of its `:` and its hex digits. `len` is less than 64.
+///
+/// The address has no other byte, no five digits in a row, at most one `::`, no single `:` at an end, and eight groups of
+/// digits, or at most seven with a `::`.
+#[inline]
+pub(crate) const fn is_ipv6(colons: u64, digits: u64, len: u32) -> bool {
+    let all = (1 << len) - 1;
+    let (colons, digits) = (colons & all, digits & all);
+    let doubles = colons & colons >> 1;
+    let singles = colons & !(doubles | doubles << 1);
+    let groups = (digits & !(digits << 1)).count_ones();
+    let first_and_last = 1 | 1 << (len.saturating_sub(1));
+    colons | digits == all
+        && digits & digits >> 1 & digits >> 2 & digits >> 3 & digits >> 4 == 0
+        && doubles & doubles.wrapping_sub(1) == 0
+        && singles & first_and_last == 0
+        && if doubles == 0 { groups == 8 } else { groups <= 7 }
+}
+
+/// Writes the scan of one level, whose functions run with `$features`, into the module that defines them.
+macro_rules! whole_scan {
+    ($(#[$features:meta])*) => {
+        use crate::scan::{
+            class::{HEX, SCHEME},
+            kernels::{
+                Ends,
+                simd::{
+                    Tables,
+                    whole::{PLAIN, TEXT, authority, fault, first_word, hierarchical, in_host, is_ipv6, is_urn, port},
+                },
+            },
+        };
+
+        /// How far from the start of a text `stop` looks for the end of the authority.
+        const REACH: usize = 64;
+
+        /// The scan of a text of 1 to [`Ends::LONGEST`] bytes. With `U` it takes characters beyond ASCII, and the bytes
+        /// must be UTF-8.
+        #[inline(never)]
+        $(#[$features])*
+        pub(crate) fn whole<const U: bool>(bytes: &[u8]) -> Ends {
+            let Some(text) = AtLeast::new(bytes) else {
+                return small::<U>(bytes);
+            };
+            let len = bytes.len();
+            let word = first_word(bytes);
+            let scheme = hierarchical(word);
+            if scheme == 0 {
+                return if is_urn(word) { opaque::<U>(text, 4) } else { general::<U>(text) };
+            }
+            let start = scheme + 2;
+            let (head, repeated) = head(text);
+            let first = classify(head, &PLAIN);
+            let plain = plain_until(text, first);
+            let mut stop = first_mark(marks(first), start, repeated);
+            // Where the first 32 bytes hold no mark, `stop` is 32, and a `/` there is the first mark all the same.
+            if plain == len && bytes.get(stop) == Some(&b'/') {
+                return Ends::new(scheme, stop, len, len);
+            }
+            if stop == 32
+                && let Some(text) = AtLeast::new(bytes)
+            {
+                stop = later_mark(text);
+            }
+            if plain == len {
+                if stop >= len {
+                    return Ends::new(scheme, len, len, len);
+                }
+                if stop < REACH && bytes[stop] == b'/' {
+                    return Ends::new(scheme, stop, len, len);
+                }
+            } else if bytes[start] == b'[' {
+                return literal::<U>(bytes, scheme);
+            }
+            marked_text::<U>(bytes, plain, scheme, start, stop)
+        }
+
+        /// The offset of the first byte from `start` that `marks`, the marks of the 32 bytes of `head`, names, or 32 or the
+        /// length of a shorter text. The second 16 bytes start with `repeated` bytes of the first.
+        #[inline]
+        $(#[$features])*
+        fn first_mark(marks: u64, start: usize, repeated: usize) -> usize {
+            let again = ((1 << (repeated << SHIFT)) - 1) << (16 << SHIFT);
+            let marks = marks & !again & u64::MAX << (start << SHIFT);
+            let at = (marks.trailing_zeros() >> SHIFT) as usize;
+            if at < 16 { at } else { at - repeated }
+        }
+
+        /// The offset of the first mark from 32 on in the first [`REACH`] bytes of a text of more than 32 bytes, or
+        /// [`REACH`] or the length of a shorter text.
+        #[inline]
+        $(#[$features])*
+        fn later_mark(text: AtLeast<'_, 33>) -> usize {
+            let bytes = text.bytes();
+            let from = bytes.len().min(REACH) - 32;
+            // SAFETY: the text has more than 32 bytes, so `from + 32` is at most its length.
+            let marks = marks(classify(unsafe { load(bytes, from) }, &PLAIN)) & u64::MAX << ((32 - from) << SHIFT);
+            // On a level with 2 bits per byte no bit is left to stand for the end.
+            from + if marks == 0 { 32 } else { (marks.trailing_zeros() >> SHIFT) as usize }
+        }
+
+        /// The length of a plain text. For another text of more than 64 bytes, an offset before which
+        /// every byte is plain, at least 64 bytes before its end, and 0 for a shorter one. `first` holds the classes of
+        /// `head`.
+        #[inline]
+        $(#[$features])*
+        fn plain_until(text: AtLeast<'_, 17>, first: Half) -> usize {
+            let bytes = text.bytes();
+            let len = bytes.len();
+            if len <= 64 {
+                return if all(least(first, classify(tail(text), &PLAIN))) { len } else { 0 };
+            }
+            // SAFETY: the text has more than 64 bytes.
+            let second = unsafe { load(bytes, 32) };
+            let mut step = least(first, classify(second, &PLAIN));
+            let mut from = 0;
+            while all(step) {
+                from += 64;
+                if from == len {
+                    break;
+                }
+                // The last step ends where the text does.
+                from = from.min(len - 64);
+                // SAFETY: the text has more than 64 bytes, and `from` is at least 64 bytes before its end.
+                step = plain_step(unsafe { load64(bytes, from) });
+            }
+            from
+        }
+
+        /// The smaller of the classes of each byte of two halves and its partner, which `all` finds not 0 where all 64 bytes
+        /// are plain.
+        #[inline]
+        $(#[$features])*
+        fn plain_step(text: (Half, Half)) -> Half {
+            least(classify(text.0, &PLAIN), classify(text.1, &PLAIN))
+        }
+
+        /// The scan of a text without an authority, whose scheme ends at `scheme`.
+        #[inline(never)]
+        $(#[$features])*
+        fn opaque<const U: bool>(text: AtLeast<'_, 17>, scheme: usize) -> Ends {
+            let bytes = text.bytes();
+            let len = bytes.len();
+            let (head, _) = head(text);
+            let plain = plain_until(text, classify(head, &PLAIN));
+            if plain == len {
+                return Ends::new(scheme, scheme, len, len);
+            }
+            marked_text::<U>(bytes, plain, scheme, scheme, scheme)
+        }
+
+        /// The scan of a text with any scheme of up to 13 bytes, or none.
+        #[inline(never)]
+        $(#[$features])*
+        fn general<const U: bool>(text: AtLeast<'_, 17>) -> Ends {
+            let bytes = text.bytes();
+            let len = bytes.len();
+            let (head, repeated) = head(text);
+            let first = classify(head, &PLAIN);
+            let plain = plain_until(text, first);
+            let marks = marks(first);
+            let mut stop = first_mark(marks, 0, repeated);
+            let mut scheme = 0;
+            if stop < 13 && bytes[stop] == b':' {
+                let others = zeros(classify(head, &Tables::<SCHEME, false>::NIBBLES));
+                if (others.trailing_zeros() >> SHIFT) as usize != stop || !bytes[0].is_ascii_alphabetic() {
+                    return Ends::UNSETTLED;
+                }
+                scheme = stop + 1;
+            } else if stop < len && (stop >= 32 || bytes[stop] != b'/') {
+                // A `:` after an `@`, or none in the first 32 bytes, may still end a scheme that breaks its rule.
+                return Ends::UNSETTLED;
+            }
+            let mut start = scheme;
+            if bytes[scheme] == b'/' && bytes[scheme + 1] == b'/' {
+                start += 2;
+                stop = first_mark(marks, start, repeated);
+            } else {
+                stop = scheme;
+            }
+            if plain == len {
+                if start == scheme || bytes.get(stop) == Some(&b'/') {
+                    return Ends::new(scheme, stop, len, len);
+                }
+                if stop >= len {
+                    return Ends::new(scheme, len, len, len);
+                }
+            }
+            marked_text::<U>(bytes, plain, scheme, start, stop)
+        }
+
+        /// The scan of a text of more than 16 bytes, of which the bytes before `plain` are plain. The scheme ends at
+        /// `scheme`, and the authority starts at `start`, or there is none where the two are equal. `stop` is the first
+        /// mark of [`PLAIN`] from `start`, or 32 bytes or more, or the length, where there is none before.
+        #[inline]
+        $(#[$features])*
+        fn marked_text<const U: bool>(bytes: &[u8], plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
+            let len = bytes.len();
+            if plain == len {
+                with_authority(bytes, scheme, start, len, len)
+            } else if let Some(text) = AtLeast::new(bytes) {
+                beyond_64::<U>(text, plain, scheme, start, stop)
+            } else {
+                up_to_64::<U>(bytes, scheme, start, stop)
+            }
+        }
+
+        /// The ends of a text whose bytes and escapes are right, from those of its path and its query.
+        #[inline]
+        $(#[$features])*
+        fn settle(bytes: &[u8], scheme: usize, start: usize, stop: usize, path_end: usize, query_end: usize) -> Ends {
+            if path_end < start {
+                // A `?` or `#` before the first `:` makes the text a relative reference.
+                return Ends::UNSETTLED;
+            }
+            if start == scheme {
+                return Ends::new(scheme, scheme, path_end, query_end);
+            }
+            if stop >= path_end && path_end <= 32 {
+                return Ends::new(scheme, path_end, path_end, query_end);
+            }
+            if stop < path_end && stop < REACH && bytes[stop] == b'/' {
+                return Ends::new(scheme, stop, path_end, query_end);
+            }
+            with_authority(bytes, scheme, start, path_end, query_end)
+        }
+
+        /// The ends of a text whose bytes and escapes are right and whose authority holds user info, a port or many bytes.
+        #[inline(never)]
+        $(#[$features])*
+        fn with_authority(bytes: &[u8], scheme: usize, start: usize, path_end: usize, query_end: usize) -> Ends {
+            // SAFETY: the text has 32 bytes.
+            let text = if bytes.len() < 32 { partial(bytes) } else { unsafe { load(bytes, 0) } };
+            let marks = marks(classify(text, &PLAIN)) & u64::MAX << (start << SHIFT);
+            match authority::<SHIFT>(bytes, start, marks, path_end) {
+                0 => Ends::UNSETTLED,
+                end => Ends::new(scheme, end, path_end, query_end),
+            }
+        }
+
+        /// The first 64 bytes, or all of a shorter text of 16 bytes or more, as two halves and the offset of the second.
+        #[inline]
+        $(#[$features])*
+        fn first_64(bytes: &[u8]) -> (Half, Half, usize) {
+            let len = bytes.len();
+            if len < 32 {
+                return (partial(bytes), fill(), 32);
+            }
+            let second = len.min(64) - 32;
+            // SAFETY: the text has 32 bytes.
+            let first = unsafe { load(bytes, 0) };
+            // SAFETY: `second + 32` is at most the length of the text.
+            (first, unsafe { load(bytes, second) }, second)
+        }
+
+        /// The bitmap of the hex digits of two halves, the second at `second`.
+        #[inline]
+        $(#[$features])*
+        fn hex_digits(first: Half, last: Half, second: usize) -> u64 {
+            let digits = &Tables::<HEX, false>::NIBBLES;
+            members(classify(first, digits), classify(last, digits), second)
+        }
+
+        /// The bitmap of the bytes of two halves that no component may hold, where `classes` has a 0, and whether a
+        /// character beyond ASCII is left to `characters`.
+        #[inline]
+        $(#[$features])*
+        fn outsiders<const U: bool>(text: (Half, Half), classes: (Half, Half), second: usize) -> (u64, bool) {
+            if !U {
+                return (!members(classes.0, classes.1, second), false);
+            }
+            let (first, last) = (settled(classes.0, text.0), settled(classes.1, text.1));
+            let outsiders = if all(least(first, last)) { 0 } else { !members(first, last, second) };
+            (outsiders, doubtful(text.0, text.1))
+        }
+
+        /// [`marked_text`] for a text of up to 64 bytes.
+        #[inline(never)]
+        $(#[$features])*
+        fn up_to_64<const U: bool>(bytes: &[u8], scheme: usize, start: usize, stop: usize) -> Ends {
+            let len = bytes.len();
+            let (first, last, second) = first_64(bytes);
+            let classes = (classify(first, &TEXT), classify(last, &TEXT));
+            let (mut faults, mut doubt) = (0, false);
+            if !all(least(classes.0, classes.1)) {
+                (faults, doubt) = outsiders::<U>((first, last), classes, second);
+                let at = faults.trailing_zeros() as usize;
+                if in_host(bytes, start, stop, at) {
+                    return fault(bytes, scheme, start, stop, len, len, at);
+                }
+            }
+            let (question, hash, percent) = delimiters(classes.0, classes.1, second);
+            // The bit after the last byte, which a text of 64 bytes does not need: the search then ends at 64 by itself.
+            let end = 2 << (len - 1);
+            let path_end = (question | hash | end).trailing_zeros() as usize;
+            let query_end = (hash | end).trailing_zeros() as usize;
+            faults = faults & end.wrapping_sub(1) | hash & hash.wrapping_sub(1);
+            if percent != 0 {
+                let digits = hex_digits(first, last, second);
+                faults |= percent & !(digits >> 1 & digits >> 2);
+            }
+            if doubt && !characters(bytes) {
+                return Ends::UNSETTLED;
+            }
+            if faults != 0 {
+                return fault(bytes, scheme, start, stop, path_end, query_end, faults.trailing_zeros() as usize);
+            }
+            settle(bytes, scheme, start, stop, path_end, query_end)
+        }
+
+        /// [`marked_text`] for a longer text, in steps of 64 bytes. The last step ends where the text does, and its
+        /// bitmaps are shifted to its first new byte.
+        #[inline(never)]
+        $(#[$features])*
+        fn beyond_64<const U: bool>(text: AtLeast<'_, 65>, plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
+            let bytes = text.bytes();
+            let len = bytes.len();
+            let last_step = len - 64;
+            let (mut path_end, mut query_end) = (len, len);
+            let mut doubt = false;
+            // The first bytes of the next step that must be hex digits, for an escape that the end of a step cuts.
+            let mut wanted = 0;
+            let mut from = plain;
+            loop {
+                let at = from.min(last_step);
+                let shift = from - at;
+                // SAFETY: the text has more than 64 bytes, and `at` is at least 64 bytes before its end.
+                let text = unsafe { load64(bytes, at) };
+                let classes = (classify(text.0, &TEXT), classify(text.1, &TEXT));
+                let mut faults = 0;
+                if !all(least(classes.0, classes.1)) {
+                    let (outsiders, more) = outsiders::<U>(text, classes, 32);
+                    faults = outsiders >> shift;
+                    doubt |= more;
+                    let at = from + faults.trailing_zeros() as usize;
+                    if from == 0 && in_host(bytes, start, stop, at) {
+                        return fault(bytes, scheme, start, stop, len, len, at);
+                    }
+                }
+                let (question, hash, percent) = delimiters(classes.0, classes.1, 32);
+                let (ends, hash, percent) = ((question | hash) >> shift, hash >> shift, percent >> shift);
+                if ends != 0 && path_end == len {
+                    path_end = from + ends.trailing_zeros() as usize;
+                }
+                if hash != 0 {
+                    faults |= if query_end == len { hash & (hash - 1) } else { hash };
+                    query_end = query_end.min(from + hash.trailing_zeros() as usize);
+                }
+                if percent | wanted != 0 {
+                    let digits = hex_digits(text.0, text.1, 32) >> shift;
+                    if wanted & !digits != 0 {
+                        return Ends::UNSETTLED;
+                    }
+                    faults |= percent & !((digits >> 1 | 1 << 63) & (digits >> 2 | 3 << 62));
+                    wanted = percent >> 63 | percent >> 62;
+                }
+                if faults != 0 {
+                    if doubt && !characters(bytes) {
+                        return Ends::UNSETTLED;
+                    }
+                    return fault(bytes, scheme, start, stop, path_end, query_end, from + faults.trailing_zeros() as usize);
+                }
+                from += 64;
+                if from >= len {
+                    break;
+                }
+                // After two steps the text is long, and most of a long text is plain.
+                while wanted == 0 && from >= plain + 128 && from < last_step {
+                    // SAFETY: `from` is more than 64 bytes before the end.
+                    if !all(plain_step(unsafe { load64(bytes, from) })) {
+                        break;
+                    }
+                    from += 64;
+                }
+            }
+            if wanted != 0 || doubt && !characters(bytes) {
+                return Ends::UNSETTLED;
+            }
+            settle(bytes, scheme, start, stop, path_end, query_end)
+        }
+
+        /// Whether every character beyond ASCII of a text of more than 16 bytes is surely a `ucschar`.
+        #[inline(never)]
+        $(#[$features])*
+        fn characters(bytes: &[u8]) -> bool {
+            let len = bytes.len();
+            if len < 33 {
+                // `partial` tests that both parts have 16 bytes.
+                return !suspect(partial(&bytes[..len - 1]), partial(&bytes[1..]));
+            }
+            let mut at = 1;
+            loop {
+                // SAFETY: `at + 32` is at most the length of the text.
+                let first = unsafe { load(bytes, at - 1) };
+                // SAFETY: `at + 32` is at most the length of the text.
+                let second = unsafe { load(bytes, at) };
+                if suspect(first, second) {
+                    return false;
+                }
+                if at + 32 == len {
+                    return true;
+                }
+                at = (at + 32).min(len - 32);
+            }
+        }
+
+        /// The scan of a text of more than 16 bytes whose authority is an `IPv6address` and a port.
+        #[inline(never)]
+        $(#[$features])*
+        fn literal<const U: bool>(bytes: &[u8], scheme: usize) -> Ends {
+            let len = bytes.len();
+            let (first, last, second) = first_64(bytes);
+            let from = scheme + 3;
+            let close = equal(first, last, second, b']') >> from;
+            let size = close.trailing_zeros();
+            if close == 0
+                || !is_ipv6(
+                    equal(first, last, second, b':') >> from,
+                    hex_digits(first, last, second) >> from,
+                    size,
+                )
+            {
+                return Ends::UNSETTLED;
+            }
+            let mut end = from + size as usize + 1;
+            if end < len && bytes[end] == b':' {
+                end = port(bytes, end + 1);
+            }
+            if end == len {
+                return Ends::new(scheme, len, len, len);
+            }
+            if !matches!(bytes[end], b'/' | b'?' | b'#') {
+                return Ends::UNSETTLED;
+            }
+            // The rest is a relative reference, whose path, query and fragment follow the same rules.
+            let rest = &bytes[end..];
+            let ends = match AtLeast::new(rest) {
+                Some(rest) => general::<U>(rest),
+                None => small::<U>(rest),
+            };
+            ends.after(scheme, end)
+        }
+
+        /// The scan of a text of 1 to 16 bytes, which computes every mask at once.
+        #[inline(never)]
+        $(#[$features])*
+        fn small<const U: bool>(bytes: &[u8]) -> Ends {
+            /// The bits of the first byte of a mask.
+            const ONE: u64 = (2 << ((1 << SHIFT16) - 1)) - 1;
+            /// The bits of a byte less, for a shift.
+            const STEP: u32 = 1 << SHIFT16;
+            let len = bytes.len();
+            let text = single(bytes);
+            let mut faults = zeros16(classify16(text, &TEXT));
+            let hash = equal16(text, b'#');
+            let slash = equal16(text, b'/');
+            let colon = equal16(text, b':');
+            // The byte after the text. 16 bytes leave no bit for it, and the searches then find nothing.
+            let end = ONE << ((len - 1) << SHIFT16) << STEP;
+            let ends = hash | equal16(text, b'?') | end;
+            let path_end = ((ends.trailing_zeros() >> SHIFT16) as usize).min(len);
+            let query_end = (((hash | end).trailing_zeros() >> SHIFT16) as usize).min(len);
+            let mut scheme = 0;
+            if colon != 0 && (colon ^ colon.wrapping_sub(1)) & (ends | slash) == 0 {
+                let others = zeros16(classify16(text, &Tables::<SCHEME, false>::NIBBLES));
+                let at = colon.trailing_zeros() >> SHIFT16;
+                if others.trailing_zeros() >> SHIFT16 != at || !bytes[0].is_ascii_alphabetic() {
+                    return Ends::UNSETTLED;
+                }
+                scheme = at as usize + 1;
+            }
+            let mut authority_end = scheme;
+            // Without two bytes after the scheme there is no `//`, and the shift stays below the width of the mask.
+            if scheme + 2 <= len && slash >> (scheme << SHIFT16) & (ONE | ONE << STEP) == ONE | ONE << STEP {
+                let after = u64::MAX << ((scheme + 1) << SHIFT16) << STEP;
+                authority_end = ((((ends | slash) & after).trailing_zeros() >> SHIFT16) as usize).min(len);
+                let special = (colon | equal16(text, b'@')) & after;
+                if ((special.trailing_zeros() >> SHIFT16) as usize) < authority_end {
+                    if faults != 0 {
+                        return Ends::UNSETTLED;
+                    }
+                    authority_end = authority::<SHIFT16>(bytes, scheme + 2, special | (ends | slash) & after, path_end);
+                    if authority_end == 0 {
+                        return Ends::UNSETTLED;
+                    }
+                }
+            }
+            if query_end < len {
+                faults |= hash & !(ONE << (query_end << SHIFT16));
+            }
+            let percent = equal16(text, b'%');
+            if percent != 0 {
+                let others = zeros16(classify16(text, &Tables::<HEX, false>::NIBBLES));
+                // The filling is no hex digit, and neither is what follows 16 bytes.
+                faults |= percent & (others >> STEP | others >> (2 * STEP) | u64::MAX << (14 << SHIFT16));
+            }
+            if faults != 0 {
+                let at = (faults.trailing_zeros() >> SHIFT16) as usize;
+                if U && bytes[at] >= 0x80 || at < authority_end && authority_end > scheme {
+                    return Ends::UNSETTLED;
+                }
+                return fault(bytes, scheme, scheme, scheme, path_end, query_end, at);
+            }
+            if path_end < scheme { Ends::UNSETTLED } else { Ends::new(scheme, authority_end, path_end, query_end) }
+        }
+    };
+}
+
+pub(crate) use whole_scan;
+
+#[cfg(test)]
+mod tests;

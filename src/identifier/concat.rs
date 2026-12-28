@@ -9,7 +9,7 @@ use crate::{
     form::Form,
     identifier::{Identifier, production},
     layout::fits,
-    scan::{Checked, runtime},
+    scan::runtime,
 };
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -51,7 +51,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
         } else if resumable {
             runtime::resume::<C>(joined.as_bytes(), layout, from)
         } else {
-            runtime::scan::<C, F, Checked>(&joined)
+            runtime::parse::<C, F>(joined.as_bytes())
         };
         match scanned {
             Ok(layout) => Ok(Identifier::from_raw(joined, layout)),

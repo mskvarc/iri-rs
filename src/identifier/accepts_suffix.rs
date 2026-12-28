@@ -9,7 +9,6 @@ use crate::{
     identifier::Identifier,
     layout::fits,
     scan::{
-        Checked,
         authority::{at_end, at_sign_follows, port},
         class::{PATH, QUERY, REG_NAME, SCHEME, USER_INFO},
         kernels::scalar::table,
@@ -45,7 +44,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
         if !fits(text.len().saturating_add(bytes.len())) {
             false
         } else if text.is_empty() {
-            runtime::scan::<C, F, Checked>(suffix).is_ok()
+            runtime::parse::<C, F>(suffix.as_bytes()).is_ok()
         } else if parsed.fragment().is_some() {
             reaches_the_end::<C>(bytes, 0, Component::Fragment)
         } else if parsed.query().is_some() {

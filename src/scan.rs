@@ -4,7 +4,8 @@
 //! The scanner body is written once, in `scanner`, and instantiated twice. [`constant`] is made of `const fn`s whose
 //! class skips are the table and SWAR kernels; it serves `parse_const` and the literal macros. [`runtime`] sends its
 //! class skips to the [`kernels`] of the target; it serves `parse`, `parse_unchecked`, the components' `parse` and
-//! every operation that checks a text. Both return the same [`Layout`] or the same
+//! every operation that checks a text. A whole text goes to the kernel `whole` first, which finds the components of most
+//! texts without the scanner. Both return the same [`Layout`] or the same
 //! [`SyntaxError`](crate::error::SyntaxError) on every input.
 //!
 //! The scanner works in this order, and the first failure decides the error. A text longer than `u32::MAX` bytes is
@@ -226,10 +227,11 @@ pub(crate) mod runtime {
         form::{Form, sealed::SchemeRule},
         layout::{Layout, fits},
         scan::{
+            Checked,
             Mode,
             authority::{at_end, at_sign_follows, authority_grammar, ip_literal, port},
             class::{HEX, PATH, QUERY, REG_NAME, USER_INFO, is},
-            kernels::{onward, runtime, scalar::table_within},
+            kernels::{Ends, onward, runtime, scalar::table_within, whole},
             scheme::{self, Candidate, candidate},
             text::{NEAR, beyond_ascii, in_component, invalid, text_grammar},
             unchecked,
@@ -237,6 +239,60 @@ pub(crate) mod runtime {
     };
 
     scanner!([] runtime, onward);
+
+    /// [`scan_bytes`] in the checked mode, for a whole text. The kernel [`whole`] settles most texts at once, and the scanner
+    /// takes those that it leaves.
+    #[inline]
+    pub(crate) fn parse<C: Charset, F: Form>(bytes: &[u8]) -> Result<Layout, SyntaxError> {
+        let ends = if !matches!(bytes.len(), 1..=Ends::LONGEST) {
+            Ends::UNSETTLED
+        } else if C::UNICODE {
+            whole::<true>(bytes)
+        } else {
+            whole::<false>(bytes)
+        };
+        match ends.layout() {
+            Some(layout) if follows::<F>(layout.scheme_end()) => Ok(layout),
+            _ => left::<C, F>(bytes, ends),
+        }
+    }
+
+    /// The layout of `bytes` as a URI, where the kernel [`whole`] finds one, and then every byte is ASCII. Any bytes
+    /// serve. `None` says nothing about them.
+    #[inline]
+    pub(crate) fn settled_uri<F: Form>(bytes: &[u8]) -> Option<Layout> {
+        let ends = if matches!(bytes.len(), 1..=Ends::LONGEST) {
+            whole::<false>(bytes)
+        } else {
+            Ends::UNSETTLED
+        };
+        ends.layout().filter(|layout| follows::<F>(layout.scheme_end()))
+    }
+
+    /// Whether a text whose scheme ends at `scheme_end` has a scheme where the form `F` asks for one, and none where it
+    /// forbids one.
+    #[inline]
+    const fn follows<F: Form>(scheme_end: usize) -> bool {
+        match F::SCHEME {
+            SchemeRule::Required => scheme_end != 0,
+            SchemeRule::Optional => true,
+            SchemeRule::Forbidden => scheme_end == 0,
+        }
+    }
+
+    /// [`parse`] of a text for which the kernel `whole` gave `ends` and no layout that `F` takes: the error of a known
+    /// fault, or what the scanner finds.
+    #[inline(never)]
+    fn left<C: Charset, F: Form>(bytes: &[u8], ends: Ends) -> Result<Layout, SyntaxError> {
+        match ends.fault() {
+            Some((scheme_end, at, component)) if follows::<F>(scheme_end) => Err(if bytes[at] == b'%' {
+                SyntaxError::new(at, Reason::InvalidPercentEncoding { component })
+            } else {
+                invalid::<C>(bytes, at, component)
+            }),
+            _ => scan_bytes::<C, F, Checked>(bytes),
+        }
+    }
 
     /// The layout of `bytes`, whose first `from` bytes are a checked text of layout `layout` that ends in its path,
     /// query or fragment, found by scanning from `from` alone. The caller makes sure that the bytes from `from` on
