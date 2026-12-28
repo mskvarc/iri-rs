@@ -1,14 +1,24 @@
-use std::{format, string::String, vec::Vec};
+use std::{
+    format,
+    panic::{self, AssertUnwindSafe},
+    string::String,
+    vec::Vec,
+};
 
 use crate::append::{Writer, append, append_lowercase, append_normal_escapes};
 
 /// The lengths that cover every size class of the copy, its overlapping steps, and the call of `memcpy`.
 const LENGTHS: usize = if cfg!(miri) { 70 } else { 100 };
 
+/// The lengths to test. Under Miri they are the short ones and those around each multiple of a step of 16.
+fn lengths() -> impl Iterator<Item = usize> {
+    (0..=LENGTHS).filter(|len| !cfg!(miri) || *len < 9 || matches!(len % 16, 0 | 1 | 15))
+}
+
 #[test]
 fn a_text_is_appended_whole() {
     let text: String = ('!'..='~').cycle().take(LENGTHS).collect();
-    for len in 0..=LENGTHS {
+    for len in lengths() {
         for start in [0, 1, 7] {
             let part = text.get(start.min(len)..len).unwrap();
             for capacity in [0, part.len() + 3, 200] {
@@ -26,8 +36,8 @@ fn a_text_is_appended_whole() {
 #[test]
 fn a_writer_takes_what_it_has_room_for() {
     let text: String = ('!'..='~').cycle().take(LENGTHS).collect();
-    for first in (0..=LENGTHS).step_by(3) {
-        for second in (0..=LENGTHS).step_by(if cfg!(miri) { 9 } else { 1 }) {
+    for first in lengths().step_by(3) {
+        for second in lengths() {
             let (first, second) = (text.get(..first).unwrap(), text.get(..second).unwrap());
             let room = first.len() + second.len();
             for mut writer in [
@@ -47,12 +57,13 @@ fn a_writer_takes_what_it_has_room_for() {
 }
 
 #[test]
-#[should_panic(expected = "the room for a text was counted before it")]
 fn a_writer_never_grows() {
-    let mut writer = Writer::with_room(3);
-    let room = writer.finish().capacity();
-    writer = Writer::with_room(room);
-    writer.append::<false>(&"a".repeat(room + 1));
+    let mut writer = Writer::reusing(String::with_capacity(3), 3);
+    let long = "a".repeat(400);
+    let grown = panic::catch_unwind(AssertUnwindSafe(|| writer.append::<false>(&long)));
+    let message = grown.unwrap_err();
+    assert_eq!(message.downcast_ref::<&str>(), Some(&"the room for a text was counted before it"));
+    assert_eq!(writer.finish(), "");
 }
 
 #[test]
@@ -72,13 +83,18 @@ fn a_text_is_appended_in_lowercase() {
 
 #[test]
 fn a_slash_before_a_dot_is_seen_at_every_place() {
-    let watch = |text: &str| Writer::with_room(text.len()).append::<true>(text);
-    for len in (0..=LENGTHS).step_by(if cfg!(miri) { 7 } else { 1 }) {
+    let watch = |text: &str| {
+        let mut writer = Writer::with_room(text.len());
+        let found = writer.append::<true>(text);
+        assert_eq!(writer.finish(), text);
+        found
+    };
+    for len in lengths() {
         // Neither byte alone counts, nor do the two in the other order.
         for filler in ["a", "/", "."] {
             assert!(!watch(&filler.repeat(len)), "{len} of {filler}");
         }
-        for at in 0..len.saturating_sub(1) {
+        for at in (0..len.saturating_sub(1)).step_by(if cfg!(miri) { 7 } else { 1 }) {
             let text = format!("{}/.{}", "a".repeat(at), "a".repeat(len - at - 2));
             assert!(watch(&text), "{text}");
             let text = text.replace("/.", "./");
@@ -91,7 +107,7 @@ fn a_slash_before_a_dot_is_seen_at_every_place() {
 fn an_appended_text_ends_where_its_memory_ends() {
     // Each text and each buffer is an allocation of its exact length, so Miri and the sanitizers see a step that
     // leaves one of them.
-    for len in 0..=LENGTHS {
+    for len in lengths() {
         let text = "\u{e9}/.".repeat(len).into_boxed_str();
         let mut out = Writer::with_room(text.len());
         out.append::<true>(&text);
