@@ -192,20 +192,17 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
     /// When the identifier would grow past 4 GiB, which `parse` rejects. The identifier is then unchanged.
     pub fn set_fragment(&mut self, fragment: Option<Fragment<'_, C>>) {
         let Identifier { text, layout, .. } = self;
-        let old = *layout;
-        let removed = old.query_end()..text.len();
-        let written = match fragment {
-            Some(fragment) => splice(text, layout, removed, "#", fragment.as_str()),
-            None => splice(text, layout, removed, "", ""),
-        };
-        if written {
-            // The old layout fits the old text, whose part up to the last end stays, and a `#` or nothing follows it.
-            *layout = old;
-            debug_assert!(layout.fits_text(text), "a new fragment keeps the ends before it");
-        } else {
-            let composed = Identifier::compose(Parts { fragment, ..self.parts() });
-            *self = composed;
+        let end = layout.query_end();
+        let len = fragment.map_or(end, |fragment| end.saturating_add(1).saturating_add(fragment.as_str().len()));
+        check(len);
+        text.reserve_exact(len.saturating_sub(text.len()));
+        // The layout says nothing of what comes after its last end, so it fits the text at every step here, and stays.
+        text.truncate(end);
+        if let Some(fragment) = fragment {
+            text.push('#');
+            text.push_str(fragment.as_str());
         }
+        debug_assert!(layout.fits_text(text), "a new fragment keeps the ends before it");
     }
 }
 
