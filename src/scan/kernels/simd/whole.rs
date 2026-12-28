@@ -49,13 +49,11 @@ use crate::{
     scan::{Checked, constant},
 };
 use crate::{
-    charset::Unicode,
     scan::{
         authority::at_sign_follows,
         class::{CLASS, PATH, QUERY, is_iprivate, is_ucschar},
         ip::ipv4,
         kernels::{Ends, simd::Nibbles},
-        runtime,
         utf8::decode,
     },
     word::ONES,
@@ -336,21 +334,17 @@ pub(crate) const fn is_urn(word: u64) -> bool {
     word & 0xFFFF_FFFF == u64::from_le_bytes(*b"urn:\0\0\0\0") && word >> 32 & 0xFF != b'/' as u64
 }
 
-/// The end of the authority from `start` of a text whose bytes are allowed, where the path starts by `limit` at the
-/// latest, or 0 where the authority breaks its rule. `stops` marks each `/`, `:` and `@` of the first 32 bytes from
-/// `start` on, with `1 << SHIFT` bits per byte.
+/// The end of the authority from `start` of a text of up to 16 bytes, all of them allowed, where the path starts by
+/// `limit` at the latest, or 0 where the authority breaks its rule. `stops` marks each `/`, `:` and `@` from `start`
+/// on, with `1 << SHIFT` bits per byte.
 pub(crate) fn authority<const SHIFT: u32>(bytes: &[u8], start: usize, mut stops: u64, limit: usize) -> usize {
     let mut host = start;
     // Whether a `:` with more than a port after it needs an `@` to make it a part of the user info.
     let mut open = false;
     loop {
         let at = (stops.trailing_zeros() >> SHIFT) as usize;
-        if at >= limit || at < 32 && bytes[at] == b'/' {
+        if at >= limit || bytes[at] == b'/' {
             return if open { 0 } else { at.min(limit) };
-        }
-        // A host of 32 bytes or more, or one that ends there, is left to the kernels of the class skips.
-        if at >= 31 {
-            return runtime::authority::<Unicode>(bytes, start).unwrap_or(0);
         }
         if bytes[at] == b'@' {
             if host != start {
