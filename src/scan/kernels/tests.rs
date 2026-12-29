@@ -4,6 +4,7 @@ use crate::{
     scan::{
         class::{DIGIT, HEX, PATH, QUERY, REG_NAME, SCHEME, SEGMENT, USER_INFO},
         kernels::{
+            Ends,
             assert_agree,
             assert_whole_agrees,
             runtime,
@@ -15,6 +16,13 @@ use crate::{
         every_combination,
     },
 };
+
+/// The accessors slice at the ends that a scan gives, so none may reach the bit that says there are none.
+#[test]
+fn no_end_of_the_longest_text_reaches_the_open_bit() {
+    assert_eq!(Ends::LONGEST, 0x7FFF_FFFF);
+    assert_eq!(Ends::OPEN, 1 << 63);
+}
 
 /// Every kernel over the class `K` from `start` of `bytes`, SWAR, the dispatched one and each of the target's own,
 /// which must all agree with the table, and the kernels onward, which must keep their contract.
