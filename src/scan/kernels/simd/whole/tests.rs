@@ -84,6 +84,7 @@ fn the_scan_answers_for_common_texts() {
         "tag:example.org,2026-01-01:some/thing",
         "//example.org:80/some/path",
         "../../some/other/path?with=query",
+        "index.php?title=a&action=edit",
         "https://example.org/caf\u{e9}/cr\u{e8}me",
         "https://\u{4f8b}\u{3048}.\u{65e5}\u{672c}/\u{30da}\u{30fc}\u{30b8}",
         "https://example.org/\u{1f600}\u{1f601}/\u{1f680}x",

@@ -705,7 +705,10 @@ macro_rules! whole_scan {
             let marks = marks(first);
             let mut stop = first_mark(marks, 0, repeated);
             let mut scheme = 0;
-            if stop < 13 && bytes[stop] == b':' {
+            let plain = found & !ALONE;
+            if plain < stop && matches!(bytes[plain], b'?' | b'#') {
+                // The path ends before the first `/` and the first `:`, so there is no scheme and no authority.
+            } else if stop < 13 && bytes[stop] == b':' {
                 let others = zeros(classify(head, &Tables::<SCHEME, false>::NIBBLES));
                 if (others.trailing_zeros() >> SHIFT) as usize != stop || !bytes[0].is_ascii_alphabetic() {
                     return Ends::UNSETTLED;
