@@ -40,6 +40,10 @@
 - correct the uses of `unsafe` and a base
 - bring comments and the README up to date
 
+#### 👷 CI
+
+- bump taiki-e/install-action from 2.91.6 to 2.91.9
+
 #### 🧪 Tests
 
 - **normalize:** see a difference at every place
