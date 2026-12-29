@@ -115,8 +115,8 @@ pub(crate) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     }
 }
 
-/// The length of the longest common prefix of `a` and `b`, as [`common_prefix`] gives it, and whether `a` may hold a
-/// `/` in it with a `.` after it. The answer is exact where it is no.
+/// The length of the longest common prefix of `a` and `b`, as [`common_prefix`] gives it, and whether that prefix may
+/// hold a `/` with a `.` after it. The answer is exact where it is no. A `.` right behind the prefix does not count.
 #[cfg(feature = "alloc")]
 #[inline]
 pub(crate) fn common_prefix_watching(a: &[u8], b: &[u8]) -> (usize, bool) {

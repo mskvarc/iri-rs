@@ -130,6 +130,13 @@ fn slashes_are_counted_and_watched() {
                 let (shared, seen) = common_prefix_watching(&text, &text);
                 assert_eq!(shared, len, "{text:?}");
                 assert!(seen || !watched, "{text:?}");
+                // The other text is shorter than a step of 16 bytes, and this one is longer or not.
+                for cut in [9, 15].into_iter().filter(|&cut| cut <= len) {
+                    let prefix = &text[..cut];
+                    let (shared, seen) = common_prefix_watching(&text, prefix);
+                    assert_eq!(shared, cut, "{text:?}");
+                    assert!(seen || !prefix.windows(2).any(|pair| pair == b"/."), "{text:?} {cut}");
+                }
             }
         }
     }
