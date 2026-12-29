@@ -1,5 +1,5 @@
-//! The parser on texts that end at, or start at, a page that cannot be read, so that a vector load past either end of
-//! its text faults instead of reading what happens to be there.
+//! The parser and the operations on texts that end at, or start at, a page that cannot be read, so that a vector load
+//! past either end of a text faults instead of reading what happens to be there.
 #![cfg(unix)]
 
 use iri_rs::{Identifier, Iri, IriRef, UriRef};
@@ -112,6 +112,50 @@ fn no_parse_reads_past_either_end_of_its_text() {
                 let expected = parse_everything(&text);
                 for edge in [Edge::End, Edge::Start] {
                     assert_eq!(parse_everything(page.place(&text, edge)), expected, "{text:?} {edge:?}");
+                }
+            }
+        }
+    }
+}
+
+/// What the operations make of `text`, alone and beside `other`, which lies elsewhere.
+#[cfg(feature = "alloc")]
+fn operate(text: &str, other: &str) -> Vec<String> {
+    let (Ok(text), Ok(other)) = (IriRef::parse(text), IriRef::parse(other)) else {
+        return Vec::new();
+    };
+    let mut made = vec![
+        text.normalized().to_string(),
+        text.normalized_for_scheme().to_string(),
+        text.to_uri().to_string(),
+        format!("{} {}", text.equivalent(&other), other.equivalent(&text)),
+    ];
+    for (base, reference) in [(text, other), (other, text)] {
+        let Ok(base) = Iri::parse(base.text()) else { continue };
+        made.push(reference.resolve_against(&base).into_inner());
+        if let Ok(target) = Iri::parse(reference.text()) {
+            made.push(target.relative_to(&base).into_inner());
+        }
+    }
+    made
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn no_operation_reads_past_either_end_of_its_text() {
+    let mut page = GuardedPage::new();
+    let patterns = ["a", "/b", "/.", "/../c", "%7e", "%C3%A9", "/%2E", "\u{e9}", "A", "?q", "../"];
+    let others = ["http://h/", "HTTP://H/a/b/c?q", "http://h/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/.c", "../x"];
+    for start in ["", "http://h/", "HTTP://H", "http://h/a/../", "a:"] {
+        for pattern in patterns {
+            for len in 0..=80 {
+                let mut text = format!("{start}{}", pattern.repeat(len));
+                text.truncate((0..=len.min(text.len())).rev().find(|&end| text.is_char_boundary(end)).unwrap());
+                for other in others.iter().copied().chain([text.clone().as_str()]) {
+                    let expected = operate(&text, other);
+                    for edge in [Edge::End, Edge::Start] {
+                        assert_eq!(operate(page.place(&text, edge), other), expected, "{text:?} {other:?} {edge:?}");
+                    }
                 }
             }
         }

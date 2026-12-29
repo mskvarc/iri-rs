@@ -1,9 +1,6 @@
 //! [`glance`], one pass over a whole text that rules out most of what the normal form changes.
 
-use crate::{
-    append::is_unreserved,
-    lanes::{Lanes, WIDTH},
-};
+use crate::lanes::{Lanes, WIDTH, changes_an_escape};
 
 /// What a text holds that the normal form may change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,41 +89,10 @@ fn leading(count: usize) -> Lanes {
 }
 
 /// Whether every escape of `text` is in its normal form: in uppercase hex, and of no `unreserved` character. The hex
-/// digits are not checked, because every valid text has them, and it is false where the text ends within an escape.
+/// digits are not checked, because every valid text has them.
 #[inline]
 pub(crate) fn has_normal_escapes(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let normal = |at: usize| matches!(bytes.get(at + 1..), Some(&[high, low, ..]) if is_normal(high, low));
-    if bytes.len() < WIDTH {
-        return Lanes::short(bytes).equal(b'%').places().all(normal);
-    }
-    let last = bytes.len() - WIDTH;
-    let mut at = 0;
-    loop {
-        // The last step may see an escape again that the one before it saw.
-        let from = at.min(last);
-        if !Lanes::at(bytes, from).equal(b'%').places().all(|place| normal(from + place)) {
-            return false;
-        }
-        if at >= last {
-            return true;
-        }
-        at += WIDTH;
-    }
-}
-
-/// Whether the escape of the hex digits `high` and `low` is in its normal form. For any other two bytes the answer has
-/// no meaning.
-#[inline]
-const fn is_normal(high: u8, low: u8) -> bool {
-    /// The value of a hex digit: its low four bits, and 9 more for a letter, which has the bit 0x40.
-    const fn digit(byte: u8) -> u8 {
-        (byte & 0xF) + 9 * (byte >> 6 & 1)
-    }
-
-    // Of the hex digits only the lowercase letters have the bits 0x40 and 0x20.
-    let lowercase = (high & high << 1 | low & low << 1) & 0x40 != 0;
-    !lowercase && !is_unreserved(digit(high) << 4 | digit(low))
+    !changes_an_escape(text.as_bytes())
 }
 
 #[cfg(test)]

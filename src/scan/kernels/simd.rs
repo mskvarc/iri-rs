@@ -24,6 +24,8 @@ mod x86_64;
 #[cfg(any(test, iri_rs_fuzzing))]
 pub(crate) use crate::scan::kernels::simd::dispatch::{assert_agree, assert_whole_agrees};
 pub(crate) use crate::scan::kernels::simd::dispatch::{onward, runtime, whole};
+#[cfg(all(target_arch = "x86_64", feature = "alloc"))]
+pub(crate) use crate::scan::kernels::simd::level::Level;
 use crate::scan::{class::CLASS, kernels::simd::beyond::run_classes};
 
 /// The nibble tables of a class. A byte is in the class when `low[b & 15] & high[b >> 4] != 0`. Bit `h` of `low[l]` is

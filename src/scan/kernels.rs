@@ -41,6 +41,8 @@ cfg_if! {
     ))] {
         mod simd;
         use crate::scan::kernels::simd as target;
+        #[cfg(all(target_arch = "x86_64", feature = "alloc"))]
+        pub(crate) use crate::scan::kernels::simd::Level;
     } else {
         mod portable;
         use crate::scan::kernels::portable as target;

@@ -1,6 +1,6 @@
 use std::vec::Vec;
 
-use crate::lanes::{Lanes, WIDTH};
+use crate::lanes::{Lanes, WIDTH, changes_an_escape, changes_one_by_one};
 
 /// Every byte at every place, between bytes that the tests of a lane could mistake for it.
 fn chunks() -> Vec<[u8; WIDTH]> {
@@ -95,5 +95,25 @@ fn a_chunk_is_read_at_its_offset() {
     for at in 0..=24 {
         let expected: [u8; WIDTH] = bytes[at..at + WIDTH].try_into().unwrap();
         assert_eq!(Lanes::at(&bytes, at).differing(Lanes::new(&expected)).next(), None, "{at}");
+    }
+}
+
+#[test]
+fn a_changing_escape_is_told_at_every_place() {
+    for byte in (0..=u8::MAX).step_by(if cfg!(miri) { 15 } else { 1 }) {
+        let unreserved = byte.is_ascii_alphanumeric() || b"-._~".contains(&byte);
+        let (upper, lower) = (std::format!("%{byte:02X}"), std::format!("%{byte:02x}"));
+        for before in (0..40).step_by(if cfg!(miri) { 9 } else { 1 }) {
+            for after in [0, 1, 14, 15, 31, 40] {
+                // Escapes that stay, and hex digits without a `%`, around the one that is tested.
+                let around = |escape: &str| ["%C3 7e%2F", &"b".repeat(before), escape, &"7".repeat(after)].concat();
+                for (escape, changes) in [(&upper, unreserved), (&lower, unreserved || upper != lower)] {
+                    for text in [around(escape), [&"b".repeat(before), escape.as_str(), &"7".repeat(after)].concat()] {
+                        assert_eq!(changes_an_escape(text.as_bytes()), changes, "{text}");
+                        assert_eq!(changes_one_by_one(text.as_bytes()), changes, "{text}");
+                    }
+                }
+            }
+        }
     }
 }

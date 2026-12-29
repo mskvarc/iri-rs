@@ -47,10 +47,6 @@ fn a_normal_escape_is_told_from_any_other() {
     }
     assert!(has_normal_escapes(""));
     assert!(has_normal_escapes(&"%C3%A9".repeat(9)));
-    for cut in ["%", "%C"] {
-        assert!(!has_normal_escapes(cut), "{cut}");
-        assert!(!has_normal_escapes(&[&"a".repeat(30), cut].concat()), "{cut}");
-    }
     let long: String = "/%2Fa".repeat(40);
     assert!(has_normal_escapes(&long));
     assert!(!has_normal_escapes(&[&long, "%2f"].concat()));

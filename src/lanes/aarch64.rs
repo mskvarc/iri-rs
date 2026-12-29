@@ -5,22 +5,28 @@ use core::arch::aarch64::{
     uint8x16_t,
     vandq_u8,
     vceqq_u8,
+    vcgeq_u8,
     vcltq_u8,
     vdupq_n_u8,
     vextq_u8,
     vget_lane_u64,
     vld1q_u8,
+    vmaxq_u8,
     vmaxvq_u8,
     vminvq_u8,
+    vmlaq_u8,
     vorrq_u8,
+    vqtbl1q_u8,
     vreinterpret_u64_u8,
     vreinterpretq_u16_u8,
     vshrn_n_u16,
+    vshrq_n_u8,
     vst1q_u8,
     vsubq_u8,
+    vtstq_u8,
 };
 
-use crate::lanes::{PLACES, Places, WIDTH};
+use crate::lanes::{COLUMNS, PLACES, Places, ROWS, WIDTH, changes_one_by_one};
 
 /// 16 bytes, or 16 answers, each `0xFF` for yes and `0` for no.
 #[derive(Clone, Copy)]
@@ -164,4 +170,41 @@ impl Lanes {
         let mask = self.mask();
         (mask != 0).then(|| 15 - (mask.leading_zeros() / 4) as usize)
     }
+}
+
+/// How many bytes a step of [`changes_an_escape`] reads: 16 that may be a `%`, and two more for the digits of the last.
+const STEP: usize = WIDTH + 2;
+
+/// Whether the normal form changes one of the escapes of `bytes`, as [`changes_one_by_one`] tells it.
+#[inline]
+pub(crate) fn changes_an_escape(bytes: &[u8]) -> bool {
+    let Some(last) = bytes.len().checked_sub(STEP) else {
+        return changes_one_by_one(bytes);
+    };
+    // The step at `at`, or zeros, which hold no escape, where it does not exist. Every step here does.
+    let step = |at: usize| {
+        let step = bytes.get(at..).and_then(|rest| rest.first_chunk()).unwrap_or(&[0; STEP]);
+        // SAFETY: the `cfg` on this module guarantees NEON, which the lookup enables.
+        unsafe { changing(step) }
+    };
+    let mut found = step(last);
+    let mut at = 0;
+    while at < last {
+        found = found.or(step(at));
+        at += WIDTH;
+    }
+    found.any()
+}
+
+/// Whether each of the first 16 bytes of `step` starts an escape that the normal form changes.
+#[inline]
+#[target_feature(enable = "neon")]
+fn changing(step: &[u8; STEP]) -> Lanes {
+    let (first, high, low) = (Lanes::at(step, 0), Lanes::at(step, 1).0, Lanes::at(step, 2).0);
+    // The value of a hex digit is its low 4 bits, and 9 more for a letter, which has the bit 0x40.
+    let value = |digit: uint8x16_t| vandq_u8(vmlaq_u8(digit, vshrq_n_u8::<6>(digit), vdupq_n_u8(9)), vdupq_n_u8(0x0F));
+    let rows = vqtbl1q_u8(Lanes::new(&ROWS).0, value(high));
+    let columns = vqtbl1q_u8(Lanes::new(&COLUMNS).0, value(low));
+    let lowercase = vcgeq_u8(vmaxq_u8(high, low), vdupq_n_u8(b'a'));
+    Lanes(vorrq_u8(vtstq_u8(rows, columns), lowercase)).and(first.equal(b'%'))
 }
