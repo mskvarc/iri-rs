@@ -163,6 +163,10 @@ pub(crate) const TEXT: Nibbles = marked(&set(QUERY, b"#%"), [(b'?', 0x80), (b'#'
 /// The bits of the marks of [`TEXT`].
 pub(crate) const MARKS: u8 = 0x80 | 0x20 | 0x08;
 
+/// The mark that `plain_until` sets on the offset of a byte that is not plain where every other byte of its step is.
+/// The offset is less than [`Ends::LONGEST`], so its highest bit is free.
+pub(crate) const ALONE: usize = 1 << (usize::BITS - 1);
+
 /// The byte that fills a register past the end of a short text: plain, unmarked, a byte of a scheme and no hex digit.
 pub(crate) const FILL: u8 = b'z';
 
@@ -547,6 +551,7 @@ macro_rules! whole_scan {
                     simd::{
                         Tables,
                         whole::{
+                            ALONE,
                             PLAIN,
                             TEXT,
                             authority,
@@ -588,10 +593,10 @@ macro_rules! whole_scan {
             let start = scheme + 2;
             let (head, repeated) = head(text);
             let first = classify(head, &PLAIN);
-            let plain = plain_until::<U>(text, head, first);
+            let found = plain_until::<U>(text, head, first);
             let mut stop = first_mark(marks(first), start, repeated);
             // Where the first 32 bytes hold no mark, `stop` is 32, and a `/` there is the first mark all the same.
-            if plain == len && bytes.get(stop) == Some(&b'/') {
+            if found == len && bytes.get(stop) == Some(&b'/') {
                 return Ends::new(scheme, stop, len, len);
             }
             if stop == 32
@@ -599,7 +604,7 @@ macro_rules! whole_scan {
             {
                 stop = later_mark(text);
             }
-            if plain == len {
+            if found == len {
                 if stop >= len {
                     return Ends::new(scheme, len, len, len);
                 }
@@ -609,7 +614,7 @@ macro_rules! whole_scan {
             } else if bytes[start] == b'[' {
                 return literal::<U>(bytes, scheme, start);
             }
-            marked_text::<U>(bytes, plain, scheme, start, stop)
+            marked_text::<U>(bytes, found, scheme, start, stop)
         }
 
         /// The offset of the first byte from `start` that `marks`, the marks of the 32 bytes of `head`, names, or 32 or
@@ -638,7 +643,8 @@ macro_rules! whole_scan {
 
         /// The length of a plain text. For another text of more than 64 bytes, the offset of its first byte that is not
         /// plain, and 0 for a shorter one, where with `U` a character beyond ASCII that is surely a `ucschar` is plain
-        /// too. `first` holds the classes of `start`, the bytes that `head` gave.
+        /// too. The offset has the mark [`ALONE`] where the other bytes of its step of 64 are plain. `first` holds the
+        /// classes of `start`, the bytes that `head` gave.
         #[inline]
         $(#[$features])*
         fn plain_until<const U: bool>(text: AtLeast<'_, 17>, start: Half, first: Half) -> usize {
@@ -665,15 +671,9 @@ macro_rules! whole_scan {
                 let text = unsafe { load64(bytes, from) };
                 classes = (classify(text.0, &PLAIN), classify(text.1, &PLAIN));
             }
-            from + (!members(classes.0, classes.1, 32)).trailing_zeros() as usize
-        }
-
-        /// The smaller of the classes of each byte of two halves and its partner, which `all` finds not 0 where all 64
-        /// bytes are plain.
-        #[inline]
-        $(#[$features])*
-        fn plain_step(text: (Half, Half)) -> Half {
-            least(classify(text.0, &PLAIN), classify(text.1, &PLAIN))
+            let others = !members(classes.0, classes.1, 32);
+            let alone = if others & (others - 1) == 0 { ALONE } else { 0 };
+            from + others.trailing_zeros() as usize | alone
         }
 
         /// The scan of a text without an authority, whose scheme ends at `scheme`.
@@ -683,11 +683,11 @@ macro_rules! whole_scan {
             let bytes = text.bytes();
             let len = bytes.len();
             let (head, _) = head(text);
-            let plain = plain_until::<U>(text, head, classify(head, &PLAIN));
-            if plain == len {
+            let found = plain_until::<U>(text, head, classify(head, &PLAIN));
+            if found == len {
                 return Ends::new(scheme, scheme, len, len);
             }
-            marked_text::<U>(bytes, plain, scheme, scheme, scheme)
+            marked_text::<U>(bytes, found, scheme, scheme, scheme)
         }
 
         /// The scan of a text with any scheme of up to 13 bytes, or none.
@@ -701,7 +701,7 @@ macro_rules! whole_scan {
             }
             let (head, repeated) = head(text);
             let first = classify(head, &PLAIN);
-            let plain = plain_until::<U>(text, head, first);
+            let found = plain_until::<U>(text, head, first);
             let marks = marks(first);
             let mut stop = first_mark(marks, 0, repeated);
             let mut scheme = 0;
@@ -722,7 +722,7 @@ macro_rules! whole_scan {
             } else {
                 stop = scheme;
             }
-            if plain == len {
+            if found == len {
                 if start == scheme || bytes.get(stop) == Some(&b'/') {
                     return Ends::new(scheme, stop, len, len);
                 }
@@ -730,7 +730,7 @@ macro_rules! whole_scan {
                     return Ends::new(scheme, len, len, len);
                 }
             }
-            marked_text::<U>(bytes, plain, scheme, start, stop)
+            marked_text::<U>(bytes, found, scheme, start, stop)
         }
 
         /// [`general`] for a text of up to 64 bytes. It makes all bitmaps at once and asks for no plain text first, so
@@ -798,19 +798,20 @@ macro_rules! whole_scan {
             Ends::new(scheme, authority_end, path_end, query_end)
         }
 
-        /// The scan of a text of more than 16 bytes, for which `plain_until` gave `plain`. The scheme ends at `scheme`,
+        /// The scan of a text of more than 16 bytes, for which `plain_until` gave `found`. The scheme ends at `scheme`,
         /// and the authority starts at `start`, or there is none where the two are equal. `stop` is the first mark of
         /// [`PLAIN`] from `start`, or 32 bytes or more, or the length, where there is none before.
         #[inline]
         $(#[$features])*
-        fn marked_text<const U: bool>(bytes: &[u8], plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
+        fn marked_text<const U: bool>(bytes: &[u8], found: usize, scheme: usize, start: usize, stop: usize) -> Ends {
             let len = bytes.len();
-            if plain == len {
+            if found == len {
                 with_authority(bytes, scheme, start, len, len)
             } else if let Some(text) = AtLeast::new(bytes) {
+                let plain = found & !ALONE;
                 let byte = bytes[plain];
                 if matches!(byte, b'?' | b'#' | b'%') {
-                    beyond_64::<U>(text, plain, scheme, start, stop)
+                    beyond_64::<U>(text, found, scheme, start, stop)
                 } else if U && byte >= 0x80 {
                     beyond_ascii_and_64(text, plain, scheme, start, stop)
                 } else {
@@ -988,10 +989,10 @@ macro_rules! whole_scan {
         }
 
         /// [`marked_text`] for a longer text, in steps of 64 bytes. The last step ends where the text does, and its
-        /// bitmaps are shifted to its first new byte.
+        /// bitmaps are shifted to its first new byte. `found` is what `plain_until` gave.
         #[inline(never)]
         $(#[$features])*
-        fn beyond_64<const U: bool>(text: AtLeast<'_, 65>, plain: usize, scheme: usize, start: usize, stop: usize) -> Ends {
+        fn beyond_64<const U: bool>(text: AtLeast<'_, 65>, found: usize, scheme: usize, start: usize, stop: usize) -> Ends {
             let bytes = text.bytes();
             let len = bytes.len();
             let last_step = len - 64;
@@ -999,12 +1000,29 @@ macro_rules! whole_scan {
             let mut doubt = false;
             // The first bytes of the next step that must be hex digits, for an escape that the end of a step cuts.
             let mut wanted = 0;
-            let mut from = plain;
-            loop {
+            let plain = found & !ALONE;
+            // A step from `calm` on is first asked whether it is plain. After two steps the text is long, and most of a
+            // long text is plain.
+            let (mut from, calm) = if found == plain || bytes[plain] == b'%' {
+                (plain, plain + 128)
+            } else {
+                // A `?` or a `#` alone among plain bytes ends the path, and its step is done. `plain_until` starts a
+                // step at each multiple of 64 that leaves 64 bytes, and its last one ends where the text does.
+                path_end = plain;
+                if bytes[plain] == b'#' {
+                    query_end = plain;
+                }
+                ((plain | 63) + 1, plain + 1)
+            };
+            while from < len {
                 let at = from.min(last_step);
                 let shift = from - at;
                 // SAFETY: the text has more than 64 bytes, and `at` is at least 64 bytes before its end.
                 let text = unsafe { load64(bytes, at) };
+                if wanted == 0 && at >= calm && all(least(classify(text.0, &PLAIN), classify(text.1, &PLAIN))) {
+                    from += 64;
+                    continue;
+                }
                 let classes = (classify(text.0, &TEXT), classify(text.1, &TEXT));
                 let (mut faults, mut delimited) = (0, true);
                 if !all(least(classes.0, classes.1)) {
@@ -1039,17 +1057,6 @@ macro_rules! whole_scan {
                     return doubted(bytes, scheme, start, stop, (path_end, query_end), at, doubt);
                 }
                 from += 64;
-                if from >= len {
-                    break;
-                }
-                // After two steps the text is long, and most of a long text is plain.
-                while wanted == 0 && from >= plain + 128 && from < last_step {
-                    // SAFETY: `from` is more than 64 bytes before the end.
-                    if !all(plain_step(unsafe { load64(bytes, from) })) {
-                        break;
-                    }
-                    from += 64;
-                }
             }
             if wanted != 0 {
                 return Ends::UNSETTLED;

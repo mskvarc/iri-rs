@@ -196,9 +196,12 @@ fn the_scan_agrees_with_the_scanner_at_every_byte() {
 /// Two delimiters at every pair of places, so that each order and distance of them meets every step of the scan.
 #[test]
 fn the_scan_agrees_with_the_scanner_on_two_delimiters() {
-    const PAIRS: [(u8, u8); 10] = [
+    const PAIRS: [(u8, u8); 13] = [
         (b'#', b'#'),
         (b'?', b'#'),
+        (b'?', b'?'),
+        (b'?', b'%'),
+        (b'?', b' '),
         (b'#', b'?'),
         (b'?', b'/'),
         (b'%', b'#'),
