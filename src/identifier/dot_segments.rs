@@ -84,41 +84,52 @@ pub(crate) fn remove_for_resolution(path: &str, out: &mut impl Sink) {
 }
 
 /// The leading `.` and `..` segments of a reference applied to a directory, by [`climb_directory`].
-pub(crate) struct Climb<'a> {
+pub(crate) struct Climb {
     /// How many bytes of the directory are kept, without the `/` after them.
     pub(crate) kept: usize,
-    /// The rest of the reference, which starts with no dot segment.
-    pub(crate) rest: &'a str,
+    /// How many bytes of the reference its leading dot segments take. What comes after them starts with none.
+    pub(crate) read: usize,
     /// Whether the directory is empty, or its first segment or one dropped from it starts with a `.`, and the merge
     /// cannot be read from the two others.
     pub(crate) dots: bool,
 }
 
-/// Applies the leading `.` and `..` segments of `reference` to `directory` without writing either.
+/// Applies the leading `.` and `..` segments of the path `reference` to `directory` without writing either.
 ///
 /// RFC 3986 section 5.2.3 merges `directory`, which ends with `/`, and `reference`, which does not start with `/`.
 /// Section 5.2.4 then meets each leading `./` of the reference as `/./`, which it drops, and each `../` as `/../`,
 /// which drops the last segment of the directory. Applied here to the directory as a slice, they leave the merge as the
-/// first `kept` bytes of `directory`, then `/`, then the rest of the reference.
+/// first `kept` bytes of `directory`, then `/`, then the reference from `read` on.
 ///
 /// A directory that had dot segments of its own would have to lose them first. The result tells whether one can be
 /// among the segments dropped, and the caller looks for one in the bytes kept.
 #[inline]
-pub(crate) fn climb_directory<'a>(directory: &str, reference: &'a str) -> Climb<'a> {
+pub(crate) fn climb_directory(directory: &[u8], reference: &[u8]) -> Climb {
     let mut kept = directory.len().saturating_sub(1);
-    let mut dots = directory.as_bytes().first().is_none_or(|&byte| byte == b'.');
-    let mut input = reference;
+    let mut dots = directory.first().is_none_or(|&byte| byte == b'.');
+    let mut read = 0;
     loop {
-        let (climbs, rest) = match input.as_bytes() {
-            [b'.', b'.', b'/', ..] => (true, input.get(3..)),
-            [b'.', b'/', ..] => (false, input.get(2..)),
-            [b'.', b'.'] => (true, None),
-            [b'.'] => (false, None),
-            _ => return Climb { kept, rest: input, dots },
+        let climbs = match reference.get(read..) {
+            Some([b'.', b'.', b'/', ..]) => {
+                read += 3;
+                true
+            }
+            Some([b'.', b'.']) => {
+                read += 2;
+                true
+            }
+            Some([b'.', b'/', ..]) => {
+                read += 2;
+                false
+            }
+            Some([b'.']) => {
+                read += 1;
+                false
+            }
+            _ => return Climb { kept, read, dots },
         };
-        input = rest.unwrap_or_default();
         if climbs {
-            let within = directory.as_bytes().get(..kept).unwrap_or_default();
+            let within = directory.get(..kept).unwrap_or_default();
             let slash = search::rfind(within, b'/');
             dots |= within.get(slash.map_or(0, |slash| slash + 1)) == Some(&b'.');
             kept = slash.unwrap_or(0);

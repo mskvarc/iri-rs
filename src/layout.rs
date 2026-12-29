@@ -132,6 +132,22 @@ impl Layout {
         }
     }
 
+    /// The layout of a text that starts with the scheme and the authority of a text with this layout, and has from
+    /// `start` on what a reference with the layout `rest` has from `dropped` on. That place lies in the path of the
+    /// reference, which has no scheme and no authority.
+    ///
+    /// The sums wrap as those of [`followed_by`](Layout::followed_by) do, and also where more is dropped than comes
+    /// before `start`. There the end that is added wraps them back.
+    #[cfg(feature = "alloc")]
+    #[inline]
+    pub(crate) const fn merged_with(&self, rest: Layout, start: usize, dropped: usize) -> Layout {
+        let moved = low(start.wrapping_sub(dropped));
+        let ([scheme, authority, ..], [.., path, query]) = (self.ends, rest.ends);
+        Layout {
+            ends: [scheme, authority, moved.wrapping_add(path), moved.wrapping_add(query)],
+        }
+    }
+
     /// Whether the layout fits `text`: its ends are in order and inside the text, no end and no start of a component
     /// but the fragment splits a character, and the delimiters that the ranges leave out are there. The scan of a text
     /// gives such a layout, and so do the operations.
