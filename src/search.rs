@@ -287,18 +287,15 @@ pub(crate) fn is_ascii(text: &str) -> bool {
     let Some(last) = bytes.len().checked_sub(WIDTH) else {
         return !Lanes::short(bytes).any_beyond_ascii();
     };
-    let mut seen = Lanes::at(bytes, last);
-    // Four steps at once while they fit, which spares three of four tests of the loop.
-    let (blocks, _) = bytes.as_chunks::<{ 4 * WIDTH }>();
-    for block in blocks {
+    // Four steps that overlap cover 64 bytes without a test of the length. Of a longer text they are its last 64 bytes.
+    let from = last.saturating_sub(3 * WIDTH);
+    let first = Lanes::at(bytes, from).or(Lanes::at(bytes, last.min(from + WIDTH)));
+    let second = Lanes::at(bytes, last.min(from + 2 * WIDTH)).or(Lanes::at(bytes, last));
+    let mut seen = first.or(second);
+    for block in bytes.as_chunks::<{ 4 * WIDTH }>().0 {
         for quarter in block.as_chunks().0 {
             seen = seen.or(Lanes::new(quarter));
         }
-    }
-    let mut at = blocks.len() * 4 * WIDTH;
-    while at < last {
-        seen = seen.or(Lanes::at(bytes, at));
-        at += WIDTH;
     }
     !seen.any_beyond_ascii()
 }
