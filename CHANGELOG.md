@@ -42,6 +42,7 @@
 
 #### 👷 CI
 
+- run Miri on every core
 - bump taiki-e/install-action from 2.91.6 to 2.91.9
 
 #### 🧪 Tests
