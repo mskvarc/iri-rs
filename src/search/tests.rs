@@ -48,10 +48,10 @@ fn searches_agree_with_iterators() {
 
 #[test]
 fn same_agrees_with_equality() {
-    for len in 0..=140usize {
+    for len in (0..=140usize).step_by(if cfg!(miri) { 35 } else { 1 }) {
         let a: Vec<u8> = (0..len).map(|at| b'a' + u8::try_from(at % 26).unwrap()).collect();
         assert!(same(&a, a.clone()));
-        for at in 0..len {
+        for at in (0..len).step_by(if cfg!(miri) { 19 } else { 1 }) {
             let mut b = a.clone();
             b[at] ^= 0x20;
             assert!(!same(&a, &b), "{len} {at}");
@@ -103,7 +103,7 @@ fn common_prefix_agrees_with_iterators() {
 fn is_ascii_agrees_with_the_method_of_str() {
     for len in (0..=150).step_by(if cfg!(miri) { 13 } else { 1 }) {
         for beyond in ["", "\u{80}", "\u{e9}", "\u{10ffff}", "\u{7f}"] {
-            for at in 0..=len {
+            for at in (0..=len).step_by(if cfg!(miri) { 19 } else { 1 }) {
                 let text = [&"a".repeat(at), beyond, &"a".repeat(len - at)].concat();
                 assert_eq!(is_ascii(&text), text.is_ascii(), "{text}");
             }
@@ -115,8 +115,8 @@ fn is_ascii_agrees_with_the_method_of_str() {
 #[test]
 fn slashes_are_counted_and_watched() {
     for len in (0..=70).step_by(if cfg!(miri) { 9 } else { 1 }) {
-        for period in 1..18 {
-            for dot in 0..=len {
+        for period in (1..18).step_by(if cfg!(miri) { 5 } else { 1 }) {
+            for dot in (0..=len).step_by(if cfg!(miri) { 7 } else { 1 }) {
                 let mut text: Vec<u8> = (0..len).map(|at| if at % period == 0 { b'/' } else { b'a' }).collect();
                 if let Some(byte) = text.get_mut(dot) {
                     *byte = b'.';

@@ -41,7 +41,7 @@ The stable toolchain is pinned in `rust-toolchain.toml`, and `rustup` installs i
 rustup toolchain install nightly-2026-09-25 --profile minimal --component rustfmt,miri,rust-src
 rustup toolchain install 1.89.0 --profile minimal
 rustup target add thumbv7em-none-eabihf
-cargo install --locked taplo-cli cargo-deny cargo-machete cargo-semver-checks cargo-fuzz
+cargo install --locked taplo-cli cargo-nextest cargo-deny cargo-machete cargo-semver-checks cargo-fuzz
 ```
 
 A newer nightly is a change of its own: it changes the channel of `fuzz/rust-toolchain.toml` and `NIGHTLY` in every workflow that names it.
@@ -63,8 +63,8 @@ Each check below runs in CI and must pass with no warnings. The commands use the
 | MSRV | `cargo +1.89.0 check --all-features --lib --locked`, and again with `--no-default-features` in place of `--all-features` |
 | Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`, and again with `--no-default-features` in place of `--all-features` |
 | Rustdoc as docs.rs builds it | `RUSTDOCFLAGS="-D warnings --cfg docsrs" cargo +nightly-2026-09-25 doc --no-deps --all-features --locked -Zunstable-options -Zrustdoc-scrape-examples` |
-| Miri | `MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-09-25 miri test --all-features --lib --locked` |
-| Miri on the kernels | on x86-64 the same with `-- reads_inside x86_64_kernels_onward lanes:: append::` under `RUSTFLAGS="--cfg iri_rs_miri_simd -C target-feature=+avx2,+bmi1,+bmi2,+lzcnt,+popcnt"`, which runs the x86 kernels in place of the portable code, and again with `+ssse3` alone |
+| Miri | `MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-09-25 miri nextest run --all-features --lib --locked` |
+| Miri on the kernels | on x86-64 `MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-09-25 miri test --all-features --lib --locked -- reads_inside x86_64_kernels_onward lanes:: append::` under `RUSTFLAGS="--cfg iri_rs_miri_simd -C target-feature=+avx2,+bmi1,+bmi2,+lzcnt,+popcnt"`, which runs the x86 kernels in place of the portable code, and again with `+ssse3` alone |
 | SemVer | `cargo semver-checks check-release --all-features` |
 | Licences, advisories, bans and sources | `cargo deny check` |
 | Unused dependencies | `cargo machete` |

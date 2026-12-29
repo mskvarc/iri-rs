@@ -20,9 +20,9 @@ fn slowly(text: &str, head: usize) -> Glance {
 
 #[test]
 fn a_glance_sees_every_place() {
-    for len in (0..=50).step_by(if cfg!(miri) { 9 } else { 1 }) {
+    for len in (0..=50).step_by(if cfg!(miri) { 17 } else { 1 }) {
         for piece in ["", "%", "/.", "./", "A", "Z", "[", "@", "\u{e9}"] {
-            for at in 0..=len {
+            for at in (0..=len).step_by(if cfg!(miri) { 11 } else { 1 }) {
                 let text = [&"a".repeat(at), piece, &"a".repeat(len - at)].concat();
                 for head in [0, at, (at + 1).min(text.len()), text.len()] {
                     assert_eq!(glance(&text, head), slowly(&text, head), "{text} {head}");

@@ -194,7 +194,7 @@ fn an_unstable_storage_makes_no_operation_panic() {
         })
     };
     for a in TEXTS {
-        for b in TEXTS {
+        for b in TEXTS.iter().step_by(if cfg!(miri) { 3 } else { 1 }) {
             for calls in 0..2 {
                 operate(&unstable(a, b, calls), &unstable(b, a, calls));
                 operate(&unstable(a, b, calls), &unstable("http://h/x/./y", "http://h/x/./y", 0));

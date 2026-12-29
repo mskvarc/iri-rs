@@ -1,0 +1,5 @@
+# The profile that nextest takes under Miri. A test that runs for 10 minutes is stopped and fails under its name. It needs
+# fewer cases under `cfg!(miri)`.
+[profile.default-miri]
+slow-timeout = { period = "120s", terminate-after = 5 }
+fail-fast = false

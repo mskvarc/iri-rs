@@ -97,7 +97,7 @@ fn equivalent_pairs() {
 /// Hosts and paths of every length that the steps of 16 bytes cut in another way, with one difference at every place.
 #[test]
 fn a_difference_is_seen_at_every_place() {
-    let step = if cfg!(miri) { 13 } else { 1 };
+    let step = if cfg!(miri) { 23 } else { 1 };
     let same = |a: &str, b: &str, equal: bool| {
         assert_eq!(reference(a).equivalent(&reference(b)), equal, "{a} and {b}");
         assert_eq!(reference(b).equivalent(&reference(a)), equal, "{b} and {a}");
