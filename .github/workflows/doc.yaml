@@ -36,7 +36,8 @@ jobs:
       - run: cargo doc --no-deps --all-features --locked
       # Intra-doc links differ without `alloc`, so the no_std docs get their own build.
       - run: cargo doc --no-deps --no-default-features --locked
-      # As docs.rs builds it: nightly, with `--cfg docsrs` for the feature badges.
-      - run: cargo "+$NIGHTLY" doc --no-deps --all-features --locked
+      # As docs.rs builds it: nightly, with `--cfg docsrs` for the feature badges. The `-Z` flags are those of
+      # `package.metadata.docs.rs`, which show the examples next to the items they use.
+      - run: cargo "+$NIGHTLY" doc --no-deps --all-features --locked -Zunstable-options -Zrustdoc-scrape-examples
         env:
           RUSTDOCFLAGS: -D warnings --cfg docsrs

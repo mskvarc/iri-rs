@@ -12,12 +12,14 @@ readme = "README.md"
 description = "RFC 3986 URIs and RFC 3987 IRIs: parse, resolve, relativise, normalise, compare and map them over any string storage, with typed components, literals checked at compile time, and a no_std SIMD parser that never allocates."
 keywords = ["iri", "uri", "rfc3986", "rfc3987", "identifier"]
 categories = ["parser-implementations", "web-programming", "internationalization", "encoding", "no-std"]
-include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE.md", "/LICENSE-MIT.md"]
+include = ["/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE.md", "/LICENSE-MIT.md"]
 autobenches = false
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+# Shows the lines of `examples/` that use an item below its documentation.
+cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
 
 [features]
 default = ["std"]
@@ -92,6 +94,40 @@ required-features = ["http1"]
 [[test]]
 name = "vectors"
 required-features = ["idna"]
+
+[[example]]
+name = "build_url"
+required-features = ["alloc"]
+
+[[example]]
+name = "map_key"
+required-features = ["alloc"]
+
+[[example]]
+name = "page_links"
+required-features = ["alloc"]
+
+[[example]]
+name = "read_json"
+required-features = ["serde", "alloc"]
+# In a crate with dev-dependencies, one example has to ask for this, and then rustdoc shows all of them.
+doc-scrape-examples = true
+
+[[example]]
+name = "same_site"
+required-features = ["alloc"]
+
+[[example]]
+name = "short_names"
+required-features = ["alloc"]
+
+[[example]]
+name = "show_address"
+required-features = ["idna"]
+
+[[example]]
+name = "url_and_http"
+required-features = ["url2", "http1"]
 
 [[bench]]
 name = "parse"

@@ -130,6 +130,6 @@ aliases! {
 }
 
 /// The examples of the README, compiled and run as documentation tests.
-#[cfg(all(doctest, feature = "std", feature = "urn2"))]
+#[cfg(all(doctest, feature = "std", feature = "idna", feature = "urn2"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

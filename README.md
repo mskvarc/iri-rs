@@ -1,75 +1,59 @@
-<h1 align="center">iri-rs</h1>
+# `iri-rs`
 
-<p align="center">
-  <strong>RFC 3986 URIs and RFC 3987 IRIs for Rust.</strong><br>
-  Parses URIs and IRIs, gives each component its own type, and resolves, relativises, normalises, compares and maps them. It is <code>no_std</code>, parsing never allocates and uses SIMD on AArch64 and x86-64, and the default build depends only on <code>pct</code>, <code>urn-rs</code> and <code>memchr</code>.
+`iri-rs` parses, resolves, compares and normalises URIs and IRIs. A URI is an address or a name such as `https://example.org/a?b#c`. An IRI can also hold characters beyond ASCII, as in `https://example.org/café`.
+
+It follows RFC 3986 and RFC 3987, and keeps the text exactly as you wrote it. Parsing works without the standard library or an allocator, and uses SIMD on AArch64 and x86-64. By default, the only dependencies are `pct`, `urn-rs` and `memchr`.
+
+<!-- badges: no-alloc rfc/3986 rfc/3987 rfc/8141 -->
+
+<p>
+  <a href="https://crates.io/crates/iri-rs"><img alt="latest version on crates.io" src="https://img.shields.io/crates/v/iri-rs?style=plastic&amp;labelColor=14284c&amp;label=crates.io&amp;color=005fb9"></a>
+  <a href="https://docs.rs/iri-rs"><img alt="documentation on docs.rs" src="https://img.shields.io/static/v1?style=plastic&amp;labelColor=14284c&amp;label=docs&amp;message=docs.rs&amp;color=005fb9"></a>
+  <a href="#licence"><img alt="licence" src="https://img.shields.io/crates/l/iri-rs?style=plastic&amp;labelColor=14284c&amp;label=licence&amp;color=1f7a37"></a>
+  <a href="#stability"><img alt="oldest supported rust version" src="https://img.shields.io/crates/msrv/iri-rs?style=plastic&amp;labelColor=14284c&amp;label=rust&amp;color=b45309"></a>
+  <a href="#features"><img alt="supports no_std, no alloc" src="https://img.shields.io/static/v1?style=plastic&amp;labelColor=14284c&amp;label=supports&amp;message=no_std%2C+no+alloc&amp;color=b45309"></a>
+  <br>
+  <a href="https://github.com/mskvarc/iri-rs/actions/workflows/tests.yaml?query=branch%3Amain"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/mskvarc/iri-rs/tests.yaml?style=plastic&amp;labelColor=14284c&amp;branch=main&amp;event=push&amp;label=tests"></a>
+  <a href="https://github.com/mskvarc/iri-rs/actions/workflows/miri.yaml?query=branch%3Amain"><img alt="miri" src="https://img.shields.io/github/actions/workflow/status/mskvarc/iri-rs/miri.yaml?style=plastic&amp;labelColor=14284c&amp;branch=main&amp;event=push&amp;label=miri"></a>
+  <a href="https://www.rfc-editor.org/rfc/rfc3986"><img alt="implements rfc 3986" src="https://img.shields.io/static/v1?style=plastic&amp;labelColor=14284c&amp;label=rfc&amp;message=3986&amp;color=6f42c1"></a>
+  <a href="https://www.rfc-editor.org/rfc/rfc3987"><img alt="implements rfc 3987" src="https://img.shields.io/static/v1?style=plastic&amp;labelColor=14284c&amp;label=rfc&amp;message=3987&amp;color=6f42c1"></a>
+  <a href="https://www.rfc-editor.org/rfc/rfc8141"><img alt="implements rfc 8141" src="https://img.shields.io/static/v1?style=plastic&amp;labelColor=14284c&amp;label=rfc&amp;message=8141&amp;color=6f42c1"></a>
 </p>
 
-<p align="center">
-  <a href="#overview">Overview</a> ·
-  <a href="#usage">Usage</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#correctness">Correctness</a> ·
-  <a href="#scope">Scope</a> ·
-  <a href="#licence">Licence</a>
-</p>
+**Use** &nbsp;[Getting&nbsp;started](#getting-started) · [Store](#choose-how-the-text-is-stored) · [Read](#read-the-components) · [Build](#build-and-change) · [Resolve](#resolve-links) · [Compare](#compare) · [Convert](#convert-between-iris-and-uris) · [URNs](#work-with-urns) · [Literals](#check-literals-when-you-compile) · [No&nbsp;allocator](#work-without-an-allocator) · [Examples](#complete-examples)<br>
+**Details** &nbsp;[Where&nbsp;it&nbsp;fits](#where-it-fits) · [Standards](#standards) · [Features](#features) · [Stability](#stability) · [Correctness](#correctness) · [Benchmarks](#benchmarks)<br>
+**Project** &nbsp;[Upgrading](#upgrading-from-4x) · [Community](#community) · [Licence](#licence)
 
-<p align="center">
-  <a href="https://crates.io/crates/iri-rs"><img alt="crates.io" src="https://img.shields.io/crates/v/iri-rs"></a>
-  <a href="https://docs.rs/iri-rs"><img alt="docs.rs" src="https://img.shields.io/docsrs/iri-rs"></a>
-  <a href="#licence"><img alt="licence: MIT OR Apache-2.0" src="https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue"></a>
-  <img alt="msrv: 1.89" src="https://img.shields.io/badge/msrv-1.89-orange">
-</p>
+## What is an IRI
 
-<p align="center">
-  <a href="https://github.com/mskvarc/iri-rs/actions/workflows/tests.yaml"><img alt="tests" src="https://github.com/mskvarc/iri-rs/actions/workflows/tests.yaml/badge.svg"></a>
-  <a href="https://github.com/mskvarc/iri-rs/actions/workflows/clippy.yaml"><img alt="clippy" src="https://github.com/mskvarc/iri-rs/actions/workflows/clippy.yaml/badge.svg"></a>
-  <a href="https://github.com/mskvarc/iri-rs/actions/workflows/miri.yaml"><img alt="miri" src="https://github.com/mskvarc/iri-rs/actions/workflows/miri.yaml/badge.svg"></a>
-  <a href="https://github.com/mskvarc/iri-rs/actions/workflows/deny.yaml"><img alt="deny" src="https://github.com/mskvarc/iri-rs/actions/workflows/deny.yaml/badge.svg"></a>
-</p>
+Most addresses on the web are URIs, and people often call them URLs. An IRI is the same with characters of any language. There are also references, which can leave out the beginning, such as `../c` in the link of a page. They only mean something together with a base, such as the address of that page.
 
----
+Each of these has a type. The ones with `Uri` in their name only allow ASCII.
 
-## Overview
+| Type | What it holds |
+|---|---|
+| `Iri`, `Uri` | A complete one, such as `https://a.test/b` |
+| `RelativeIri`, `RelativeUri` | A relative one, such as `../c` |
+| `IriRef`, `UriRef` | Either of them |
 
-A URI names a resource, such as `https://example.org/a/b?q#f`, and an IRI is a URI that can hold characters beyond ASCII. [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986) and [RFC 3987](https://www.rfc-editor.org/rfc/rfc3987) give their syntax, the resolution of a relative reference against a base, and the comparisons that find two spellings of one identifier.
+## Getting started
 
-- `Identifier<S, C, F>` is the one type behind the six productions of the two RFCs, which the crate root names `Iri`, `IriRef`, `RelativeIri`, `Uri`, `UriRef` and `RelativeUri`. It works over any string storage. `Iri<&str>` borrows the text, plain `Iri` owns a `String`, and `Iri<Arc<str>>` or `Iri<Cow<str>>` work the same way.
-- What a parse and the operations on parsed values give is valid, and the type of an operation's result says what the RFC guarantees about it.
-- Each component has its own type, which checks its rule once. You build and edit an identifier from checked components, so those calls return no error.
-- `==` compares the text as written, so you can look up a `HashMap<Iri, _>` with a `&str`. The equivalence of RFC 3986 is a separate method, `equivalent()`, and a normal form has a type of its own.
-- If a text isn't an identifier, the error has the reason and the byte offset.
-- The scanner checks a text in one pass, with NEON on AArch64 and SSE2, SSSE3 or AVX2 on x86-64. On AArch64, and on x86-64 with SSSE3 or AVX2, it classifies up to 64 bytes at once and finds the components of most texts with a few bit operations. Other targets get a portable version.
-
-## Usage
-
-```sh
+```bash
 cargo add iri-rs
 ```
 
-### One identifier type
-
-In `Identifier<S, C, F>`, `S` is the storage of the text, `C` the charset and `F` the form.
-
-- The charset is `Ascii` for a URI and `Unicode` for an IRI.
-- The form is `Full` (`URI`, `IRI`), `Reference` (`URI-reference`, `IRI-reference`) or `Relative` (`relative-ref`, `irelative-ref`).
-
-The crate root names the six combinations, each with `String` as its default storage.
-
-| | full | reference | relative reference |
-|---|---|---|---|
-| IRI | `Iri` | `IriRef` | `RelativeIri` |
-| URI | `Uri` | `UriRef` | `RelativeUri` |
-
-In a type, `Iri` is `Iri<String>`. In an expression the storage is inferred, so `Iri::parse("…")` borrows its text and `Iri::parse(string)` owns it. To borrow from a `String`, pass `string.as_str()`, because a `&String` is no storage and `Iri::parse(&string)` does not compile. Any `S: Deref<Target = str>` works that gives the same text on every call, as `Arc<str>` and `Cow<str>` do, and `into_storage()` moves between them.
+`Iri::parse` borrows the text and finds the components. You can compare a component with a string.
 
 ```rust
 use iri_rs::{Iri, IriRef};
 
 fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let base = Iri::parse("https://example.org/a/b?q")?;
-    let resolved: Iri = IriRef::parse("../c#f")?.resolve_against(&base);
-    assert_eq!(resolved, "https://example.org/c#f");
+    let page = Iri::parse("https://example.org/guide/start?lang=en")?;
+    assert_eq!(page.scheme(), "https");
+    assert_eq!(page.path(), "/guide/start");
+
+    let link = IriRef::parse("../map.png")?;
+    assert_eq!(link.resolve_against(&page), "https://example.org/map.png");
 
     let error = Iri::parse("https://example.org/a b").unwrap_err();
     assert_eq!(error.to_string(), "' ' is not allowed in the path at byte 21");
@@ -77,223 +61,380 @@ fn main() -> Result<(), iri_rs::error::SyntaxError> {
 }
 ```
 
-The accessors borrow from the identifier. Over a `&str`, `into_parts()` gives the components borrowed from the text itself, and `text()` the text, in constant evaluation too, so a function can return a component of a text it was given.
+The full API is on [docs.rs](https://docs.rs/iri-rs). There are also [complete examples](#complete-examples) for tasks that need more than one call.
 
-A rejection is a `SyntaxError`, with the reason and the byte offset of the first offending character. It borrows nothing, so `?` turns it into any error type. To get a rejected `String` back, parse it with `Iri::try_from(string)`, whose `ParseError` holds it and names the production.
+## Usage
 
-An identifier records where its components end in four `u32` offsets, so every accessor is constant-time, an owned `Iri` takes 40 bytes, and input longer than 4 GiB is rejected. An operation whose result would be longer panics.
+The examples use `Iri` and `IriRef`. `Uri` and `UriRef` have the same methods, except for the [conversions](#convert-between-iris-and-uris).
 
-`parse_bytes()` parses bytes as UTF-8 and as the production at once. Bytes that are all ASCII take one scan and no UTF-8 check. Other bytes are checked as UTF-8 and then parsed, after that scan, so where most texts hold characters beyond ASCII `str::from_utf8()` followed by `parse()` is faster. The group `parse/bytes` of `benches/parse.rs` measures `parse_bytes()` against those two calls and against `parse()` of a `str`. `concat()` appends a local name to a parsed namespace, and scans only the local name where it cannot change an earlier component. `accepts_suffix()` gives the verdict alone and allocates nothing.
+### Choose how the text is stored
+
+`Iri<S>` works with any type that holds a string. `Iri<&str>` borrows the text, and a plain `Iri` owns a `String`. Changing from one to the other doesn't parse the text again.
 
 ```rust
+use std::sync::Arc;
+
 use iri_rs::Iri;
 
 fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let schema = Iri::parse_bytes(b"https://schema.org/")?;
-    let name = schema.concat("name").unwrap();
-    assert_eq!(name, "https://schema.org/name");
+    let borrowed = Iri::parse("https://example.org/")?;
+    let owned: Iri = borrowed.into_owned();
+    let shared: Iri<Arc<str>> = owned.clone().into_storage();
+    assert_eq!(shared, owned);
+
+    // If a `String` isn't an IRI, the error gives it back.
+    let error = Iri::try_from("example.org".to_owned()).unwrap_err();
+    assert_eq!(error.into_input(), "example.org");
     Ok(())
 }
 ```
 
-`parse_unchecked()` takes a text without checking it, for one that was parsed before. It is a safe function: on a text that `parse()` rejects, what the identifier gives is unspecified, and never undefined behaviour. So `unsafe` code must not rely on an identifier being valid.
+`path()` and the other accessors borrow from the `Iri`. If a component has to live longer than that, call `into_parts()` on an `Iri<&str>`. Its parts borrow from the original text.
 
-### Components
+### Read the components
 
-Each component is a borrowed view with its own type. `scheme()` gives a `Scheme`, and `authority()`, `path()`, `query()` and `fragment()` give an `Authority`, a `Path`, a `Query` and a `Fragment`. An `Authority` splits into `UserInfo`, `Host` and `Port`, a `Host` tells an IPv4 or IPv6 address from an `IPvFuture` literal and a registered name, and a `Path` yields its `Segment`s from either end. Each component has a `parse` of its own, which checks its rule once.
+The host can be an IP address, and the path splits into segments. For the scheme, upper and lower case are the same.
 
 ```rust
-use iri_rs::{Iri, component::{HostKind, Scheme}};
+use iri_rs::Iri;
+use iri_rs::component::HostKind;
 
-fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let iri = Iri::parse("HTTP://user@[::1]:8080/a/b/?q#f")?;
-    assert_eq!(iri.scheme(), Scheme::HTTP);
-    let authority = iri.authority().unwrap();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let iri = Iri::parse("HTTP://me@[::1]:8080/files/50%25.txt?v=2")?;
+    assert_eq!(iri.scheme(), "http");
+    assert!(iri.query().is_some_and(|query| query == "v=2"));
+
+    let authority = iri.authority().ok_or("no host")?;
     assert!(matches!(authority.host().kind(), HostKind::Ipv6(_)));
-    assert_eq!(authority.port().map(u16::try_from), Some(Ok(8080)));
-    let segments: Vec<&str> = iri.path().segments().map(|segment| segment.as_str()).collect();
-    assert_eq!(segments, ["a", "b", ""]);
+    assert_eq!(u16::try_from(authority.port().ok_or("no port")?)?, 8080);
+
+    let name = iri.path().segments().next_back().ok_or("no name")?;
+    assert_eq!(name, "50%25.txt");
+    assert_eq!(name.decode().into_utf8()?, "50%.txt");
     Ok(())
 }
 ```
 
-`Scheme` compares without regard to ASCII case, as RFC 3986 section 3.1 asks. The other components compare their text. Every component compares with a string on either side of `==` too, so `iri.path() == "/a"` compiles, and with the same component of the other charset. A `Port` has no order, since `80` and `080` are one number and two texts. Convert it to `u16` to compare numbers.
+Split a path before you decode it. An escaped `/` is part of a name, and after decoding it looks like any other `/`.
 
-`encode()` turns any text into the text of a percent-encoded component, and `decode()` turns it back. Encode each segment of a path on its own, because `Segment` escapes `/` and `Path` keeps it. `Query` keeps `&`, `=` and `+` the same way, and has no counterpart of `Segment` for one key or value of a form. Its docs show how to encode one.
+Browsers and some other programs also read hosts such as `127.1` or `2130706433` as an IP address. For `iri-rs` they are names, so `HostKind` alone isn't enough to block an address.
+
+### Build and change
+
+`Iri::compose` builds an IRI from its parts, and a setter replaces one of them. Each part is checked when you make it, so these calls don't return an error. `encode` escapes what the part can't hold.
 
 ```rust
-use iri_rs::{Iri, charset::Unicode, component::{Path, Segment}};
+use iri_rs::component::{Authority, Path, Query, Scheme, Segment};
+use iri_rs::{Parts, Uri, charset::Ascii};
 
 fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let mut iri = Iri::parse(String::from("https://example.org"))?;
-    let path = ["files", "50% off/a.txt"].map(Segment::<Unicode>::encode).join("/");
-    iri.set_path(Path::parse(&path)?);
-    assert_eq!(iri, "https://example.org/files/50%25%20off%2Fa.txt");
-    let last = iri.path().segments().next_back().unwrap();
-    assert_eq!(last.decode().into_utf8().unwrap(), "50% off/a.txt");
+    let path = format!("/files/{}", Segment::<Ascii>::encode("Q3/Q4 50%"));
+    let mut uri = Uri::compose(Parts {
+        scheme: Scheme::HTTPS,
+        authority: Some(Authority::parse("example.org")?),
+        path: Path::parse(&path)?,
+        query: None,
+        fragment: None,
+    });
+    assert_eq!(uri, "https://example.org/files/Q3%2FQ4%2050%25");
+
+    uri.set_query(Some(Query::parse("page=2")?));
+    uri.set_path(Path::parse("/")?);
+    assert_eq!(uri, "https://example.org/?page=2");
     Ok(())
 }
 ```
 
-### The comparison ladder
+`Segment::encode` escapes a `/`, and `Path::encode` keeps it. `Query::encode` is for a whole query, so it keeps `&`, `=` and `+`. The example [for text that a user typed](examples/build_url.rs) shows how to encode a single value.
 
-RFC 3987 section 5.3 describes rungs of comparison, and iri-rs gives three.
+### Resolve links
 
-- `==`, `Hash` and `Ord` compare the text as written, the simple string comparison of RFC 3987 section 5.3.1. `Borrow<str>` agrees with them, so a map keyed by identifiers is searched with a `&str`. `==` takes a string on either side, so `iri == "http://a/"` and `"http://a/" == iri` both compile.
-- `equivalent()` and `normalized()` are the syntax-based rung of RFC 3986 section 6.2.2. The ASCII letters of the scheme and the host are case-insensitive, escapes of unreserved characters decode, the hex digits of other escapes are case-insensitive, dot segments go as resolution removes them once those escapes are decoded, and an IPv6 address takes its RFC 5952 form. The user info, path, query and fragment keep their case, and `http://a:80/` and `http://a/` stay apart.
-- `normalized_for_scheme()` adds the scheme-based steps of RFC 3986 section 6.2.3. It drops an empty port, writes a port without leading zeros, drops the default ports of `http`, `https`, `ws`, `wss` and `ftp`, which `Scheme::default_port()` gives, and writes an empty path under an authority as `/`.
+`resolve_against` gives the complete IRI for a link on a page. If a page has many links, `resolve::Base` prepares the address of the page once. `relative_to` goes the other way and makes a short link.
 
-Characters beyond ASCII compare as written on every rung. The Unicode normalisation (NFC) that RFC 3987 section 5.3.2.2 describes is not applied, nor is a case mapping, so `http://É.org/` and `http://é.org/` stay apart.
+```rust
+use iri_rs::resolve::Base;
+use iri_rs::{Iri, IriRef};
 
-Only escaped unreserved ASCII decodes, so `http://a/%C3%A9` and `http://a/é` are not equivalent. RFC 3987 section 5.3.2.3 aligns them by comparing the URIs the IRIs map to, with `to_uri()`.
+fn main() -> Result<(), iri_rs::error::SyntaxError> {
+    let page = Base::new(Iri::parse("https://example.org/guide/start")?);
+    let map = page.resolve(&IriRef::parse("maps/city.png")?);
+    assert_eq!(map, "https://example.org/guide/maps/city.png");
 
-`==` compares a URN as it compares any text. On the two rungs above it, an identifier that RFC 8141 accepts as a URN takes the normal form of RFC 8141 section 3.1, which urn-rs gives. That form has `urn` and the NID in lowercase and the hex digits of escapes in uppercase, with nothing decoded and no dot segment removed. So `URN:EXAMPLE:a` and `urn:example:a` are equivalent, and `urn:example:a~b` and `urn:example:a%7Eb` are not. The normal form keeps the r-, q- and f-components, so two URNs that differ in one of them are not equivalent. The URN-equivalence of RFC 8141, which ignores the three, is the `equivalent()` of urn-rs. The feature `urn2` gives access to it, through `urn()`.
+    let link = map.relative_to(page.as_inner());
+    assert_eq!(link, "maps/city.png");
+    Ok(())
+}
+```
 
-RFC 8141 lets a URN namespace add rules of its own, and `normalized_for_scheme()` applies those that urn-rs knows. It knows one, for `uuid`: a UUID compares without regard to case, so the UUID of a `urn:uuid:` URN is written in lowercase. `equivalent()` and `normalized()` keep its case.
+Resolving a complete IRI only removes `.` and `..` from its path. It doesn't change the case, the escapes or the port.
 
-Which rung to use is the application's choice (RFC 3987 section 5.1). A protocol that asks for normalised comparison calls `equivalent()`, or normalises once where values enter and compares the results with `==`.
+### Compare
 
-### Normalized, resolution, relativisation and mapping
+There are three ways to compare IRIs. `==` compares the text, so every difference counts. `equivalent()` ignores the differences that RFC 3986 lists for every scheme.
 
-`normalized()` returns a `Normalized<T, N>`, the typed normal form, with `N` the rung, `SyntaxBased` or `SchemeBased`. Only normalisation and deserialisation make one, so `==` and `Hash` on it are equivalence on its rung, and it has no `Borrow<str>`. It borrows the text when the text is already normal, `into_owned()` gives a key that outlives the input, `as_borrowed()` gives a `Copy` view, and `into_storage()` moves it to a shared storage such as `Arc<str>`. Each is still a `Normalized`.
+| Two IRIs that differ in | `equivalent()` |
+|---|---|
+| the case of the scheme or the host | equal |
+| an escape that isn't needed, such as `%7E` and `~` | equal |
+| the case of an escape, such as `%2f` and `%2F` | equal |
+| `/a/../b` and `/b` | equal |
+| `http://a:80`, `http://a` and `http://a/` | different |
+| the case of the path | different |
+| `é` and `%C3%A9` | different |
+
+RFC 3987 also treats `é` and `%C3%A9` as the same. If you need that, compare the [URIs](#convert-between-iris-and-uris).
+
+The third way also knows some schemes. `normalized_for_scheme()` drops the default port of `http`, `https`, `ws`, `wss` and `ftp`, and writes an empty path as `/`. With it, the three spellings of `http://a` are equal.
+
+As the key of a map, an `Iri` compares like `==`, and you can look it up with a `&str`. If you need another comparison there, use the normal form as the key. It is a `Normalized<Iri>`, so the code doesn't compile if you forget to normalise.
 
 ```rust
 use std::collections::HashSet;
+
 use iri_rs::{Iri, normalize::Normalized};
 
 fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let mut seen: HashSet<Normalized<Iri>> = HashSet::new();
-    for text in ["HTTP://Example.COM/a/./b/%7e", "http://example.com/a/b/~"] {
-        seen.insert(Iri::parse(text)?.normalized().into_owned());
-    }
-    assert_eq!(seen.len(), 1);
+    let first = Iri::parse("HTTP://Example.org/docs/../%7Euser")?;
+    let second = Iri::parse("http://example.org/~user")?;
+    assert!(first != second && first.equivalent(&second));
+
+    let pages: HashSet<Normalized<Iri>> = [first, second]
+        .iter()
+        .map(|iri| iri.normalized().into_owned())
+        .collect();
+    assert_eq!(pages.len(), 1);
+
+    let shop = Iri::parse("https://example.org:443")?;
+    assert_eq!(shop.normalized_for_scheme().as_str(), "https://example.org/");
     Ok(())
 }
 ```
 
-`reference.resolve_against(&base)` resolves any form against a full base after RFC 3986 section 5.2 and returns a full identifier. A URN is its own resolution, as written, because the `.` and `..` in its name are no path segments. `resolve_against_into()` reuses a buffer. `resolve::Base` prepares a base once for the many references of one document, and `base.resolve(&reference)` gives the same results without finding the directory of the base again, which the group `resolve/prepared` of `benches/resolve.rs` measures. `relative_to()` is its inverse: resolving the reference it returns against the base gives what the target resolves to. It writes no relative path for a URN, which RFC 8141 section 4.3 advises against, and gives the URN itself.
+Most of the time, `equivalent()` doesn't have to write a normal form. `normalized()` borrows your text if there is nothing to change.
 
-`to_uri()` maps an IRI to a URI after RFC 3987 section 3.1, and `to_iri()` maps a URI back, decoding only escapes of characters beyond ASCII, so `iri.to_uri().normalized_for_scheme().to_iri()` is one readable normal form. With the `idna` feature, `to_uri_with_idna_host()` maps an international domain name by UTS 46 ToASCII, and `to_iri_with_idna_host()` maps it back by ToUnicode, so `https://xn--bcher-kva.example/` is `https://bücher.example/`. Whether a host is a domain name is the caller's to know. Under each scheme with a `default_port()` it is.
+### Convert between IRIs and URIs
+
+Most protocols, such as HTTP, only take URIs. `to_uri()` escapes the characters beyond ASCII, and `to_iri()` makes them readable again. With the `idna` feature, two more methods also convert the host name as browsers do.
 
 ```rust
 use iri_rs::Iri;
 
 fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let base = Iri::parse("http://a/b/c/d")?;
-    let reference = Iri::parse("http://a/b/x")?.relative_to(&base);
-    assert_eq!(reference, "../x");
-    assert_eq!(reference.resolve_against(&base), "http://a/b/x");
+    let iri = Iri::parse("https://bücher.example/café")?;
+    let uri = iri.to_uri_with_idna_host();
+    assert_eq!(uri, "https://xn--bcher-kva.example/caf%C3%A9");
+    assert_eq!(uri.to_iri_with_idna_host(), iri);
 
-    let iri = Iri::parse("https://example.org/Par\u{ed}s")?;
-    let uri = iri.to_uri();
-    assert_eq!(uri.as_str(), "https://example.org/Par%C3%ADs");
-    assert_eq!(uri.to_iri(), iri);
+    assert_eq!(iri.to_uri(), "https://b%C3%BCcher.example/caf%C3%A9");
     Ok(())
 }
 ```
 
-### Composing and editing
+To find out whether an IRI and a URI are the same, turn the IRI into a URI first, as in `iri.to_uri().equivalent(&uri)`.
 
-`Parts` holds the components of an identifier, and `compose()` writes them out. A struct literal of `Parts` is the builder, and the type of its scheme field makes a scheme required for a full identifier. `compose()` and the setters of an owned identifier take typed components and return no error. Each writes the prefix that keeps a path a path where the components around it would read it as something else, such as `./` before a first segment that holds a `:`.
+### Work with URNs
+
+A URN such as `urn:isbn:0451450523` is a URI too, but RFC 8141 has other rules for its normal form, and `iri-rs` follows them. It also leaves a URN as it is when you resolve it. The `urn2` feature adds `urn()`, which returns the `Urn` type of [`urn-rs`](https://crates.io/crates/urn-rs), a crate that I also write.
 
 ```rust
-use iri_rs::{IriRef, component::Path};
+use iri_rs::Uri;
 
-fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let mut reference = IriRef::parse(String::from("scheme:a:b/c"))?;
-    reference.set_scheme(None);
-    assert_eq!(reference, "./a:b/c");
-    reference.set_path(Path::parse("x/y").unwrap());
-    assert_eq!(reference, "x/y");
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let uri = Uri::parse("URN:ISBN:0451450523#page=7")?;
+    assert_eq!(uri.normalized().as_str(), "urn:isbn:0451450523#page=7");
+
+    let urn = uri.urn().ok_or("not a URN")??;
+    assert_eq!(urn.nid(), "isbn");
+    assert_eq!(urn.nss(), "0451450523");
     Ok(())
 }
 ```
 
-### URNs
+By RFC 8141, two URNs are the same even if one has a `#page=7` and the other doesn't. `equivalent()` on a `Urn` ignores such a difference, and `equivalent()` on a `Uri` doesn't.
 
-iri-rs knows URNs through [urn-rs](https://crates.io/crates/urn-rs). The grammar, the normal form and the equivalence of RFC 8141 are its work, and iri-rs adds only what an IRI needs beyond them, the characters beyond ASCII that a URN cannot hold. Resolution, relativisation and normalisation treat a URN as one whatever the features are.
+### Check literals when you compile
 
-The feature `urn2` adds the conversions with the types of urn-rs 2. `urn()` on a full identifier reads it as an RFC 8141 URN, through the RFC 3987 mapping for an IRI. `Uri::from(urn)` turns a URN into a URI with no scan and no copy, and `Iri::from` widens that URI.
-
-```rust
-use iri_rs::{Iri, Uri};
-use urn_rs::Urn;
-
-fn main() -> Result<(), iri_rs::error::SyntaxError> {
-    let iri = Iri::parse("URN:EXAMPLE:Par\u{ed}s")?;
-    let urn = iri.urn().unwrap().unwrap();
-    assert_eq!(urn.normalized().as_str(), "urn:example:Par%C3%ADs");
-
-    let uri = Uri::from(Urn::parse("urn:example:a?=q#f").unwrap());
-    assert_eq!(uri.query().unwrap().as_str(), "=q");
-    let _: Iri<&str> = Iri::from(uri);
-    Ok(())
-}
-```
-
-### Literals
-
-`iri!`, `iri_ref!`, `relative_iri!`, `uri!`, `uri_ref!` and `relative_uri!` check a literal at compile time and give a constant over `&'static str`. An invalid literal fails the build.
+A mistake in `iri!` stops the build, and `cargo check` finds it too. The other types have the macros `iri_ref!`, `relative_iri!`, `uri!`, `uri_ref!` and `relative_uri!`. They aren't procedural macros, and they need no feature.
 
 ```rust
 use iri_rs::{Iri, iri};
 
-const HOME: Iri<&'static str> = iri!("https://www.rust-lang.org/");
+const HOME: Iri<&str> = iri!("https://example.org/");
 
 fn main() {
-    let owned: Iri = iri!("http://example.org/").into_owned();
-    assert_eq!(HOME.path().as_str(), owned.path().as_str());
+    assert_eq!(HOME.path(), "/");
 }
 ```
 
+### Work without an allocator
+
+With default features off, `iri-rs` still parses, reads and decodes the components. Everything that writes a new text needs `alloc`, and so does `equivalent()`.
+
+```rust
+use iri_rs::Uri;
+
+fn main() -> Result<(), iri_rs::error::SyntaxError> {
+    let uri = Uri::parse("coap://sensor.example/temp%C3%A9rature")?;
+    assert!(uri.authority().is_some_and(|a| a.host() == "sensor.example"));
+    assert!(uri.path().decode().eq("/température".bytes()));
+
+    // This checks the longer text without writing it.
+    assert!(uri.accepts_suffix("?unit=c") && !uri.accepts_suffix("?a b"));
+    Ok(())
+}
+```
+
+### Complete examples
+
+Each of these programs answers one question and points out a mistake that is easy to make. The command `cargo run --all-features --example page_links` runs the first one.
+
+- [Turn the links of a page into complete URLs](examples/page_links.rs)
+- [Build a URL from text that a user typed](examples/build_url.rs)
+- [Find a URL in a map when it can be written in different ways](examples/map_key.rs)
+- [Check that a link stays on your site](examples/same_site.rs)
+- [Show an address to people, and still send it to a server](examples/show_address.rs)
+- [Expand short names with a prefix](examples/short_names.rs)
+- [Read URLs from JSON without copying each one](examples/read_json.rs)
+- [Pass a URI to a crate that uses `url` or `http`](examples/url_and_http.rs)
+
+## Where it fits
+
+`iri-rs` is a good fit in these cases.
+
+- You go through a lot of URLs, for example in logs or in a crawler. At the times under [Benchmarks](#benchmarks), one core parses and normalises a billion URLs in about two minutes. With `fluent-uri` or `url`, that takes about 13 minutes, and with the C++ library Ada two and a half.
+- Some of your URIs are URNs. `fluent-uri` and `iri-string` normalise `urn:example:a%7Eb` to `urn:example:a~b`, and by RFC 8141 that is another URN.
+- You show addresses to people and send them to servers, and need both forms of a host name.
+- You keep URIs in a map and want equivalent ones to find the same entry.
+
+Something else is a better fit in these.
+
+- Your URLs have to behave as they do in a browser. Use [`url`](https://crates.io/crates/url), which follows the URL Standard. It repairs text that `iri-rs` refuses, such as `https://example.org/a b`, and it reads `http://127.1/` as `http://127.0.0.1/`.
+- You only pass URLs on to an HTTP client. Use the type that it takes, which is often `url::Url` or `http::Uri`.
+- You mostly read and write query strings. `iri-rs` returns a query in one piece. Use [`form_urlencoded`](https://crates.io/crates/form_urlencoded) or [`pct`](https://crates.io/crates/pct), which I also write.
+- You don't want `unsafe` code in your parser. [`fluent-uri`](https://crates.io/crates/fluent-uri) forbids it. `iri-rs` has some, and [Correctness](#correctness) says where.
+
+## Standards
+
+| Standard | What `iri-rs` covers |
+|---|---|
+| [RFC&nbsp;3986](https://www.rfc-editor.org/rfc/rfc3986) | The syntax of URIs, and how to resolve, compare and normalise them |
+| [RFC&nbsp;3987](https://www.rfc-editor.org/rfc/rfc3987) | The same for IRIs, and the conversion to URIs and back |
+| [RFC&nbsp;8141](https://www.rfc-editor.org/rfc/rfc8141) | The normal form of URNs |
+| [RFC&nbsp;5952](https://www.rfc-editor.org/rfc/rfc5952) | How a normal form writes an IPv6 address |
+| [UTS&nbsp;46](https://www.unicode.org/reports/tr46/) | Domain names beyond ASCII, with the `idna` feature |
+
+The rules for URNs come from `urn-rs`, and those for domain names from the `idna` crate. `iri-rs` doesn't follow the [URL Standard](https://url.spec.whatwg.org/) of browsers.
+
+Parsers differ on unusual input. The [details for each rule](docs/standards.md) show what `iri-rs` does with it, and which section decides it.
+
 ## Features
 
-The default feature is `std`. With default features off, the crate builds on `core` alone, with parsing, every accessor on borrowed storage, the components, the literal macros and the errors but `ParseError`, which holds an owned text.
+| Feature | What it adds |
+|---|---|
+| `std` | Picks SSSE3 or AVX2 on x86-64 at run time. Turns on `alloc` |
+| `alloc` | Owned text, building, resolving, normalising and converting |
+| `idna` | Converts domain names beyond ASCII for a URI, and back. Turns on `alloc` |
+| `serde` | `Serialize` and `Deserialize` for IRIs, URIs and their normal forms |
+| `url2` | Conversions from and to `url::Url`. Turns on `std` |
+| `http1` | Conversions from and to `http::Uri`. Turns on `std` |
+| `urn2` | `urn()`, and `Uri::from` for a `Urn` |
+| `uuid1` | `to_uuid()` for the `Urn` of a UUID. Turns on `urn2` |
 
-| Feature | Default | Enables |
-|---|---|---|
-| `std` | yes | Runtime detection of SSSE3, AVX2 and the bit manipulation extensions on x86-64, and `alloc` |
-| `alloc` | yes | Owned storage, `compose()` and the setters, `encode()` of the components, resolution, relativisation, normalisation, `equivalent()`, the mappings and serde of owned values |
-| `idna` | no | `to_uri_with_idna_host()` and `to_iri_with_idna_host()` |
-| `serde` | no | `Serialize` and `Deserialize`. `Iri<Cow<'_, str>>` borrows from the input where it can, with `#[serde(borrow)]` on its field, and `Iri<&str>` borrows or fails. Deserialising a `Normalized` normalises the value. It turns on the `serde` feature of urn-rs where urn-rs is built, so the `Urn` that `urn()` gives serialises too |
-| `url2` | no | `TryFrom` conversions with `url::Url` of url 2, in both directions |
-| `http1` | no | `TryFrom` conversions with `http::Uri` of http 1, in both directions |
-| `urn2` | no | `urn()` and the conversion of a `Urn` of urn-rs 2 into a `Uri` |
-| `uuid1` | no | `urn2` and the `uuid1` feature of urn-rs, whose `to_uuid()` reads the `Urn` of a `urn:uuid:` identifier as a `Uuid` of uuid 1 |
+`std` is on by default. With default features off, `iri-rs` needs neither `std` nor an allocator, and its only direct dependency is `pct`. With `serde`, an IRI is checked when it is read. Turning on a feature never changes what a call returns.
 
-The conversions with `http::Uri` go component by component, so a scheme, an authority and a path stay what they are, and what http has no form for, such as `tel:+1` or `../a`, is refused. The authority form of an `http::Uri`, such as `example.com:443`, converts as `//example.com:443`.
+## Stability
 
-`iri-rs` needs Rust 1.89 or later. To build it without SIMD, set `RUSTFLAGS="--cfg iri_rs_scalar"`.
+`iri-rs` follows [Semantic Versioning](https://semver.org). It needs Rust 1.89.0 or later, and I only raise that in a minor release.
+
+`url2`, `http1`, `urn2` and `uuid1` have the major version of the other crate in their names. When one of these crates has a new major version, a new feature can support it, and code that uses the old one still compiles.
 
 ## Correctness
 
-- No text makes a parse or an accessor panic. An operation panics only where its result would be 4 GiB or longer, which is more than an identifier holds.
-- Outside the tests, `unsafe` has six uses. It runs vector instructions, after a check that the CPU has them where not every CPU of the target does. It loads vectors in the scan of a whole text without a bounds check, always from inside the text, which a test with unreadable memory on both sides of the text confirms. It takes a component without a test of its ends where the text is a string type of the standard library. There it trusts the ends that the scan found or that the operation wrote, and it tests them on every call where the text is of any other type. It tells those string types from others by their type ID, in which a lifetime doesn't count. It writes the results of operations into the room of a `String`, which is reserved first. And `parse_bytes()` takes bytes that the scan found to be ASCII as a `str`.
-- Every kernel returns what the portable code returns. Each class skip is tested against the byte table on every character class, the scan of a whole text against the scanner of constant evaluation, and a fuzz target compares them the same way.
-- Resolution is tested against a reference written from the text of RFC 3986. Each operation is compared with iri-rs 4.1.1 on generated input, and acceptance with oxiri, fluent-uri and iri-string. Each intended difference is listed with its reason, and each disagreement with another parser with the clause of the RFC that decides it.
-- The test cases of three other projects check resolution, and those of the web-platform-tests check international domain names, each with the result its suite expects. CI also runs the comparisons on about 2.9 million real URLs and IRIs.
-- No result depends on a feature.
-- The tests run on AArch64, x86_64, i686 and big-endian s390x, and on Linux, macOS and Windows. Miri runs the library tests, and those that reach the pointers of the vector code again on the SSSE3 and AVX2 kernels.
+`iri-rs` is tested with about 350 cases for resolving from three other projects, and with more than 2,700 domain names from the tests of browsers. On about 2.9 million real URLs and IRIs, the tests compare its results with those of other parsers and of version 4.1.1. The [list of test sources](tests/corpus/sources.md) says where they come from.
 
-## Scope
+- Property tests compare the operations with version 4.1.1. They also check that `oxiri`, `fluent-uri` and `iri-string` accept the same text, and that these resolve 10,000 real links in the same way.
+- Every SIMD version is tested against portable code, also by fuzzing. Resolving is tested against a second implementation, which follows RFC 3986 step by step.
+- The tests run on Linux, macOS and Windows, and on x86-64, AArch64, i686 and big-endian s390x.
+- `unsafe` is denied by default. It is allowed for vector code, for writing results into reserved memory and for bytes that are known to be ASCII. It is also allowed for cutting out a component without testing its ends again, and for telling the string types of the standard library from others. Miri runs the library tests with the portable code, and some of them with the SSSE3 and AVX2 code.
+- Parsing never panics, whatever the text is. An operation panics only if its result would be too long. The limit is 4&nbsp;GiB, or 2&nbsp;GiB on a 32-bit target.
 
-`iri-rs` covers the syntax of RFC 3986 and RFC 3987, resolution, the comparison rungs of RFC 3986 section 6 and the mappings between IRIs and URIs, for the identifiers of every scheme. The only code for a single scheme is the default ports of `http`, `https`, `ws`, `wss` and `ftp`, and the handling of URNs described above. It doesn't check a scheme against the IANA registry, and it doesn't apply the rules that a scheme has for its own path or query.
+## Benchmarks
 
-Where the WHATWG URL Standard disagrees with the RFCs, `iri-rs` follows the RFCs, so it rejects text that the URL Standard repairs, such as a space or a `\` in a path. The feature `url2` converts to and from `url::Url`.
+I measured the average time on real URLs and IRIs, on an Intel Core i9-9980HK at 2.4&nbsp;GHz. Lower is better.
 
-`parse()` checks the grammar of RFC 3987 section 2.2 and no more. That grammar allows the bidirectional formatting characters, such as U+200E, which section 4.1 forbids in an IRI, so `parse()` accepts them. `encode()` escapes them, and `to_iri()` leaves their escapes alone.
+<!-- table: short Parse parse_iri:url parse_iri:japanese -->
+
+| Parse | A URL | An IRI |
+|---|--:|--:|
+| **`iri-rs`** | **39&nbsp;ns** | **22&nbsp;ns** |
+| `oxiri` 0.3.1 | 167&nbsp;ns | 140&nbsp;ns |
+| `iri-string` 0.7.16 | 281&nbsp;ns | 140&nbsp;ns |
+| `fluent-uri` 0.4.1 | 317&nbsp;ns | 187&nbsp;ns |
+
+<!-- /table -->
+
+<!-- table: short After_parsing resolve:link:Resolve_a_link normalize_owned:url:Normalise -->
+
+| After parsing | Resolve a link | Normalise |
+|---|--:|--:|
+| **`iri-rs`** | **80&nbsp;ns** | **69&nbsp;ns** |
+| `oxiri` 0.3.1 | 128&nbsp;ns | – |
+| `fluent-uri` 0.4.1 | 289&nbsp;ns | 349&nbsp;ns |
+| `iri-string` 0.7.16 | 671&nbsp;ns | 1,092&nbsp;ns |
+
+<!-- /table -->
+
+<!-- table: short Parse_and_normalise parse_normalize:url parse_normalize:escaped -->
+
+| Parse and normalise | A URL | A URL with escapes |
+|---|--:|--:|
+| **`iri-rs`** | **115&nbsp;ns** | 230&nbsp;ns |
+| Ada (C++) 4.1.1 | 151&nbsp;ns | **191&nbsp;ns** |
+| `fluent-uri` 0.4.1 | 760&nbsp;ns | 1,744&nbsp;ns |
+| `url` 2.5.9 | 796&nbsp;ns | 1,151&nbsp;ns |
+
+<!-- /table -->
+
+The URLs are from popular websites, and the IRIs are from the Japanese Wikipedia. The links are generated. `oxiri` doesn't normalise. On an Apple M3 Max, the same library has the lowest time in each column.
+
+Ada and `url` follow the URL Standard, which always normalises while it parses. The last table only has URLs for which all four libraries give the same result. If a URL has escapes, Ada is faster than `iri-rs`, on both computers.
+
+All of these libraries are quick, and even the slowest one here parses and normalises a thousand URLs in less than two milliseconds. The difference matters if you process a lot of them.
+
+The [full benchmark results](docs/benchmarks.md) cover both CPUs, more libraries and more operations. They also show how to run a smaller benchmark yourself. The program behind these tables isn't published yet.
+
+### What makes it fast
+
+Of 100,000 URLs from popular websites, 76% have no query, no fragment and no escape, and 99% are already in their normal form. `iri-rs` is built for that kind of text first.
+
+- SIMD instructions test 16 or 32 bytes at once. They tell whether all characters are ones that a path can have without an escape, and mark each `/`, `:` and `@` on the way. If they all are, there is no query, fragment or escape, and only the start is left to check.
+- For other text, `iri-rs` notes the place of every `?`, `#` and `%` as bits in a number. The first bits show where the path and the query end, and a few steps of arithmetic check all escapes together.
+- The parser remembers where each component ends, so `path()` doesn't search again.
+- `normalized()` first looks through the text once for anything that it may have to change. Most of the time there is nothing, and then it borrows your text.
+- With `std`, `iri-rs` checks once what an x86-64 CPU can do, and then uses AVX2, SSSE3 or SSE2. Without `std`, the target of the build decides. On Linux and Windows that is SSE2, unless you choose another CPU. With SSE2, the parser goes through the components one after another. That can take up to five times as long, as the [times for older CPUs](docs/benchmarks.md#older-x86-cpus) show.
+
+The [design of the SIMD code](docs/simd.md) describes this in more detail, and also what didn't work.
 
 ## Upgrading from 4.x
 
-iri-rs began as a fork of iref. 5.0 is a rewrite that carries no source over, and its API is not compatible with 4.x. Some 4.x code still compiles but gives another result, so read the [release notes](CHANGELOG.md) before you upgrade.
+Version 5 is a complete rewrite and shares no library code with [`iref`](https://crates.io/crates/iref) by Timothée Haudebourg, which `iri-rs` was forked from. Most version 4 code doesn't compile unchanged. After you have changed the names, some calls compile again and give another result. These are the main ones.
 
-## Documentation
+- The normal form of a URN now follows RFC 8141. Version 4 turned `URN:EXAMPLE:a%7e` into `urn:EXAMPLE:a~`, and version 5 turns it into `urn:example:a%7E`. If you store normal forms of URNs, make them again.
+- A URN stays as it is when you resolve it. Version 4 removed `..` from it.
+- `normalized_for_scheme()` also drops the default ports of `ws`, `wss` and `ftp`. If there is a host, it now writes an empty path as `/` for every scheme.
+- An IPv6 address gets its short form when you normalise, so `[0:0::1]` becomes `[::1]`.
+- The path `/` has one empty segment. In version 4, it had none.
 
-The API reference is on [docs.rs](https://docs.rs/iri-rs). The [contributing guide](CONTRIBUTING.md) covers the setup and the checks a pull request must pass.
+The [notes on version 5.0.0](CHANGELOG.md#500---2026-12-27) list the others, and the replacement for every name that changed. The derive macro for enums is gone.
 
 ## Community
 
-Report bugs and suggest features in [issues](https://github.com/mskvarc/iri-rs/issues), and ask questions in [discussions](https://github.com/mskvarc/iri-rs/discussions). Report a vulnerability privately, as the [security policy](SECURITY.md) describes. Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Ask questions in [discussions](https://github.com/mskvarc/iri-rs/discussions).
+- Report bugs and suggest features in [issues](https://github.com/mskvarc/iri-rs/issues). If something is slower than it should be, that belongs there too.
+- [Contributing](CONTRIBUTING.md) covers the setup and the checks that a pull request has to pass.
+- Please report security problems privately, as the [security policy](SECURITY.md) explains.
+
+Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Licence
 
