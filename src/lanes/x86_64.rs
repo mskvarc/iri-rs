@@ -1,21 +1,25 @@
-//! [`Lanes`] in an SSE register, with SSE2, and the one pass that asks for AVX2.
+//! [`Lanes`] in an SSE register, with SSE2, and the one pass that asks for SSSE3 or AVX2.
 #![expect(
     unsafe_code,
-    reason = "SSE2 intrinsics, which every CPU of the targets that build this module has, and AVX2 where it is detected"
+    reason = "SSE2 intrinsics, which every CPU of the targets that build this module has, and others where detected"
 )]
 
 use core::arch::x86_64::{
     __m128i,
     __m256i,
+    _mm_add_epi8,
     _mm_and_si128,
+    _mm_andnot_si128,
     _mm_cmpeq_epi8,
     _mm_cmpgt_epi8,
     _mm_loadu_si128,
+    _mm_max_epu8,
     _mm_min_epu8,
     _mm_movemask_epi8,
     _mm_or_si128,
     _mm_set1_epi8,
     _mm_setzero_si128,
+    _mm_shuffle_epi8,
     _mm_srli_si128,
     _mm_storeu_si128,
     _mm_sub_epi8,
@@ -180,43 +184,87 @@ impl Lanes {
     }
 }
 
-/// How many bytes a step of [`changes_an_escape_avx2`] reads: 32 that may be a `%`, and two more for the digits of the
+/// How many bytes a step of [`changes_an_escape_ssse3`] reads: 16 that may be a `%`, and two more for the digits of the
 /// last.
-const STEP: usize = 34;
+const STEP: usize = WIDTH + 2;
+
+/// How many bytes a step of [`changes_an_escape_avx2`] reads, 32 and two more.
+const WIDE_STEP: usize = 2 * WIDTH + 2;
 
 /// Whether the normal form changes one of the escapes of `bytes`, as [`changes_one_by_one`] tells it.
 #[inline]
 pub(crate) fn changes_an_escape(bytes: &[u8]) -> bool {
-    match bytes.len().checked_sub(STEP) {
+    match bytes.len().checked_sub(WIDE_STEP) {
         // SAFETY: the CPU is of this level only where AVX2 is enabled at compile time or detected at run time.
         Some(last) if Level::current() == Level::Avx2 => unsafe { changes_an_escape_avx2(bytes, last) },
+        Some(_) | None => changes_an_escape_narrow(bytes),
+    }
+}
+
+/// [`changes_an_escape`] for a text of fewer than [`WIDE_STEP`] bytes, or on a CPU without AVX2. It stays out of line,
+/// so that the longer texts do not pay for its registers.
+#[inline(never)]
+fn changes_an_escape_narrow(bytes: &[u8]) -> bool {
+    match bytes.len().checked_sub(STEP) {
+        // SAFETY: the CPU is of this level or a higher one only where SSSE3 is enabled at compile time or detected at
+        // run time.
+        Some(last) if Level::current() >= Level::Ssse3 => unsafe { changes_an_escape_ssse3(bytes, last) },
         Some(_) | None => changes_one_by_one(bytes),
     }
 }
 
-/// [`changes_an_escape`] in steps of 32 bytes, of which the last starts at `last`, the length less [`STEP`].
-#[target_feature(enable = "avx2")]
-fn changes_an_escape_avx2(bytes: &[u8], last: usize) -> bool {
+/// [`changes_an_escape`] in steps of 16 bytes, of which the last starts at `last`, the length less [`STEP`].
+#[target_feature(enable = "ssse3")]
+fn changes_an_escape_ssse3(bytes: &[u8], last: usize) -> bool {
     let mut found = changing(bytes, last);
     let mut at = 0;
     while at < last {
-        found = _mm256_or_si256(found, changing(bytes, at));
+        found = found.or(changing(bytes, at));
+        at += WIDTH;
+    }
+    found.any()
+}
+
+/// Whether each of the 16 bytes from `at` starts an escape that the normal form changes. Both digits are looked up at
+/// once, each in the bytes that follow the 16 by its offset.
+#[inline]
+#[target_feature(enable = "ssse3")]
+fn changing(bytes: &[u8], at: usize) -> Lanes {
+    // Zeros, which hold no escape, where the bytes do not all exist. Every caller has checked that they exist.
+    let step: &[u8; STEP] = bytes.get(at..).and_then(|rest| rest.first_chunk()).unwrap_or(&[0; STEP]);
+    let (first, high, low) = (Lanes::at(step, 0), Lanes::at(step, 1).0, Lanes::at(step, 2).0);
+    let byte = |byte: u8| _mm_set1_epi8(byte.cast_signed());
+    // The lookup reads the low 4 bits of a byte below 0x80. They are the value of a decimal digit, and 9 less than that
+    // of a letter. Other bytes only stand where no escape is.
+    let value = |digit: __m128i| _mm_add_epi8(digit, _mm_and_si128(_mm_cmpgt_epi8(digit, byte(b'9')), byte(9)));
+    let rows = _mm_shuffle_epi8(Lanes::new(&ROWS).0, value(high));
+    let columns = _mm_shuffle_epi8(Lanes::new(&COLUMNS).0, value(low));
+    let kept = _mm_cmpeq_epi8(_mm_and_si128(rows, columns), _mm_setzero_si128());
+    let uppercase = _mm_cmpgt_epi8(byte(b'a'), _mm_max_epu8(high, low));
+    Lanes(_mm_andnot_si128(_mm_and_si128(kept, uppercase), first.equal(b'%').0))
+}
+
+/// [`changes_an_escape`] in steps of 32 bytes, of which the last starts at `last`, the length less
+/// [`WIDE_STEP`].
+#[target_feature(enable = "avx2")]
+fn changes_an_escape_avx2(bytes: &[u8], last: usize) -> bool {
+    let mut found = wide_changing(bytes, last);
+    let mut at = 0;
+    while at < last {
+        found = _mm256_or_si256(found, wide_changing(bytes, at));
         at += 32;
     }
     _mm256_movemask_epi8(found) != 0
 }
 
-/// Whether each of the 32 bytes from `at` starts an escape that the normal form changes. Both digits are looked up at
-/// once, each in the bytes that follow the 32 by its offset.
+/// [`changing`] for the 32 bytes from `at`.
 #[inline]
 #[target_feature(enable = "avx2")]
-fn changing(bytes: &[u8], at: usize) -> __m256i {
+fn wide_changing(bytes: &[u8], at: usize) -> __m256i {
     // Zeros, which hold no escape, where the bytes do not all exist. Every caller has checked that they exist.
-    let step: &[u8; STEP] = bytes.get(at..).and_then(|rest| rest.first_chunk()).unwrap_or(&[0; STEP]);
+    let step: &[u8; WIDE_STEP] = bytes.get(at..).and_then(|rest| rest.first_chunk()).unwrap_or(&[0; WIDE_STEP]);
     let (first, high, low) = (load(step, 0), load(step, 1), load(step, 2));
     let byte = |byte: u8| _mm256_set1_epi8(byte.cast_signed());
-    // The lookup reads the low 4 bits of a byte below 0x80. They are the value of a decimal digit, and 9 less than that
-    // of a letter. Other bytes only stand where no escape is.
     let value = |digit: __m256i| _mm256_add_epi8(digit, _mm256_and_si256(_mm256_cmpgt_epi8(digit, byte(b'9')), byte(9)));
     let rows = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(Lanes::new(&ROWS).0), value(high));
     let columns = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(Lanes::new(&COLUMNS).0), value(low));
@@ -229,8 +277,11 @@ fn changing(bytes: &[u8], at: usize) -> __m256i {
 /// The 32 bytes of `step` from `at`, which is at most 2.
 #[inline]
 #[target_feature(enable = "avx2")]
-fn load(step: &[u8; STEP], at: usize) -> __m256i {
+fn load(step: &[u8; WIDE_STEP], at: usize) -> __m256i {
     let chunk: &[u8; 32] = step.get(at..).and_then(|rest| rest.first_chunk()).unwrap_or(&[0; 32]);
     // SAFETY: the array has the 32 bytes that are read. The load needs no alignment.
     unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) }
 }
+
+#[cfg(test)]
+mod tests;
