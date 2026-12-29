@@ -40,6 +40,25 @@ fn a_rootless_path_under_an_authority_gets_a_leading_slash() {
     assert_eq!(uri, "http://a/b");
 }
 
+/// The setters of the path, the query and the fragment. The other two compose a new text.
+#[test]
+fn a_setter_behind_the_authority_writes_in_place() {
+    let mut text = String::with_capacity(100);
+    text.push_str("http://a/b?q#f");
+    let pointer = text.as_ptr();
+    let mut iri = Identifier::<String, Unicode, Full>::parse(text).unwrap();
+    iri.set_path(Path::parse("/a/longer/path").unwrap());
+    iri.set_query(Some(Query::parse("other=query").unwrap()));
+    assert_eq!(iri, "http://a/a/longer/path?other=query#f");
+    iri.set_query(None);
+    iri.set_fragment(None);
+    assert_eq!(iri, "http://a/a/longer/path");
+    iri.set_query(Some(Query::parse("q").unwrap()));
+    iri.set_fragment(Some(Fragment::parse("fragment").unwrap()));
+    assert_eq!(iri, "http://a/a/longer/path?q#fragment");
+    assert_eq!(iri.as_str().as_ptr(), pointer);
+}
+
 #[test]
 fn removing_a_scheme_guards_a_first_segment_with_a_colon() {
     let mut value = reference("scheme:a:b/c");

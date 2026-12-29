@@ -54,6 +54,8 @@ fn a_writer_takes_what_it_has_room_for() {
     }
     let kept = Writer::reusing(String::with_capacity(300), 10).finish();
     assert_eq!((kept.as_str(), kept.capacity()), ("", 300));
+    let full = Writer::reusing(String::with_capacity(300), 300).finish();
+    assert_eq!((full.as_str(), full.capacity()), ("", 300));
 }
 
 #[test]

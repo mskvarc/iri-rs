@@ -147,6 +147,9 @@ fn a_urn_gives_itself_where_a_path_would_be_written() {
             ("urn:example:a/../b", "urn:example:a/../b"),
         ],
     );
+    // The path here would be `../` or `./` alone, with nothing of the target behind it.
+    relativizes("urn:example:a/b/c/d", &[("urn:example:a/b/", "urn:example:a/b/")]);
+    relativizes("urn:example:a/b/c", &[("urn:example:a/b/", "urn:example:a/b/")]);
     relativizes("urn:foo/a", &[("urn:foo/b", "b")]);
 }
 
