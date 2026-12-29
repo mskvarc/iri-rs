@@ -230,6 +230,23 @@ fn the_scan_agrees_with_the_scanner_on_two_delimiters() {
     }
 }
 
+/// An escape at every place of a long text, so that the end of a step cuts it, with a delimiter one to three steps on.
+/// The bytes between the two are hex digits, so a step that took the wrong bytes for the digits would find some.
+#[test]
+fn the_scan_checks_an_escape_that_a_step_cuts() {
+    for start in ["https://ab/", "https://ab/?", "ab?"] {
+        for before in 0..260 {
+            for escape in ["%aa", "%ay", "%ya", "%yy"] {
+                for after in [60, 70, 130, 190] {
+                    for delimiter in ["", "#", "?", "%aa"] {
+                        assert_whole_agrees(&[start, &"a".repeat(before), escape, &"a".repeat(after), delimiter, "bc"].concat());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Every character up to U+FFFF, and those of the other planes near the bounds of `ucschar` and `iprivate`, in the path
 /// and in the query of a short and of a long text.
 #[test]
