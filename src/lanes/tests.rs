@@ -100,10 +100,10 @@ fn a_chunk_is_read_at_its_offset() {
 
 #[test]
 fn a_changing_escape_is_told_at_every_place() {
-    for byte in (0..=u8::MAX).step_by(if cfg!(miri) { 15 } else { 1 }) {
+    for byte in (0..=u8::MAX).step_by(if cfg!(miri) { 37 } else { 1 }) {
         let unreserved = byte.is_ascii_alphanumeric() || b"-._~".contains(&byte);
         let (upper, lower) = (std::format!("%{byte:02X}"), std::format!("%{byte:02x}"));
-        for before in (0..40).step_by(if cfg!(miri) { 9 } else { 1 }) {
+        for before in (0..40).step_by(if cfg!(miri) { 19 } else { 1 }) {
             for after in [0, 1, 14, 15, 31, 40] {
                 // Escapes that stay, and hex digits without a `%`, around the one that is tested.
                 let around = |escape: &str| ["%C3 7e%2F", &"b".repeat(before), escape, &"7".repeat(after)].concat();

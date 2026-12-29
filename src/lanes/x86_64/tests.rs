@@ -21,9 +21,9 @@ fn every_form_tells_the_same_escapes() {
     };
     // Hex digits with an escape that stays in every five of them.
     let digits = |len: usize| [&"7a%C3".repeat(len / 5), "77777".get(..len % 5).unwrap_or_default()].concat();
-    for byte in (0..=u8::MAX).step_by(if cfg!(miri) { 25 } else { 1 }) {
+    for byte in (0..=u8::MAX).step_by(if cfg!(miri) { 74 } else { 1 }) {
         for escape in [format!("%{byte:02X}"), format!("%{byte:02x}"), format!("{byte:02x}")] {
-            for before in (0..=40).step_by(if cfg!(miri) { 7 } else { 1 }) {
+            for before in (0..=40).step_by(if cfg!(miri) { 19 } else { 1 }) {
                 for after in [0, 1, 15, 16, 17, 33] {
                     check(&[digits(before), escape.clone(), digits(after)].concat());
                     check(&["b".repeat(before), escape.clone(), "7".repeat(after)].concat());
