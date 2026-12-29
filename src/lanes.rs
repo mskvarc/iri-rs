@@ -56,6 +56,14 @@ const PLACES: [u8; WIDTH] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 1
 /// The places of the answers that are yes, as a mask of `BITS` bits for each answer, of which the lowest is set.
 pub(crate) struct Places<const BITS: u32>(u64);
 
+impl<const BITS: u32> Places<BITS> {
+    /// How many places there are.
+    #[inline]
+    pub(crate) const fn len(&self) -> usize {
+        self.0.count_ones() as usize
+    }
+}
+
 impl<const BITS: u32> Iterator for Places<BITS> {
     type Item = usize;
 
@@ -86,6 +94,12 @@ impl Lanes {
             (short_word(bytes), 0)
         };
         Lanes::new(&(u128::from(high) << 64 | u128::from(low)).to_le_bytes())
+    }
+
+    /// The other answers.
+    #[inline]
+    pub(crate) fn not(self) -> Lanes {
+        self.same(Lanes::none())
     }
 
     /// The bytes with each ASCII letter in lowercase.

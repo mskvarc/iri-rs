@@ -1,8 +1,8 @@
 use std::vec::Vec;
 
-use crate::search::{self, before, contains, count, find, rfind, same};
+use crate::search::{self, before, contains, find, rfind, same};
 #[cfg(feature = "alloc")]
-use crate::search::{common_prefix, count_beyond_ascii, is_ascii};
+use crate::search::{common_prefix, common_prefix_watching, count_beyond_ascii, count_slashes, is_ascii};
 
 /// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each set of up to two positions, and
 /// bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20, with at most one
@@ -39,8 +39,6 @@ fn searches_agree_with_iterators() {
         assert_eq!(find(&text, b'.'), text.iter().position(|&byte| byte == b'.'), "{text:?}");
         assert_eq!(rfind(&text, b'.'), text.iter().rposition(|&byte| byte == b'.'), "{text:?}");
         assert_eq!(contains(&text, b'.'), text.contains(&b'.'), "{text:?}");
-        let dots = text.iter().fold(0, |total, &byte| total + usize::from(byte == b'.'));
-        assert_eq!(count(&text, b'.'), dots, "{text:?}");
         for stop in *b"/a" {
             let expected = text.iter().take_while(|&&byte| byte != stop).any(|&byte| byte == b'.');
             assert_eq!(before(&text, b'.', stop), expected, "{text:?} {stop}");
@@ -88,6 +86,7 @@ fn common_prefix_agrees_with_iterators() {
                 }
                 let expected = text.iter().zip(&other).take_while(|(x, y)| x == y).count();
                 assert_eq!(common_prefix(&text, &other), expected, "{text:?} {other:?}");
+                assert_eq!(common_prefix_watching(&text, &other).0, expected, "{text:?} {other:?}");
                 if let Some(byte) = other.get_mut(at) {
                     *byte ^= 1;
                 }
@@ -107,6 +106,30 @@ fn is_ascii_agrees_with_the_method_of_str() {
             for at in 0..=len {
                 let text = [&"a".repeat(at), beyond, &"a".repeat(len - at)].concat();
                 assert_eq!(is_ascii(&text), text.is_ascii(), "{text}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn slashes_are_counted_and_watched() {
+    for len in (0..=70).step_by(if cfg!(miri) { 9 } else { 1 }) {
+        for period in 1..18 {
+            for dot in 0..=len {
+                let mut text: Vec<u8> = (0..len).map(|at| if at % period == 0 { b'/' } else { b'a' }).collect();
+                if let Some(byte) = text.get_mut(dot) {
+                    *byte = b'.';
+                }
+                let watched = text.windows(2).any(|pair| pair == b"/.");
+                assert_eq!(
+                    count_slashes(&text),
+                    (text.iter().map(|&byte| usize::from(byte == b'/')).sum(), watched),
+                    "{text:?}"
+                );
+                let (shared, seen) = common_prefix_watching(&text, &text);
+                assert_eq!(shared, len, "{text:?}");
+                assert!(seen || !watched, "{text:?}");
             }
         }
     }

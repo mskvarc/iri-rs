@@ -115,26 +115,53 @@ pub(crate) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     }
 }
 
-/// How many bytes of `bytes` are `needle`, eight per step. A multiply adds up the one bit per matching byte.
-#[cfg(any(feature = "alloc", test))]
+/// The length of the longest common prefix of `a` and `b`, as [`common_prefix`] gives it, and whether `a` may hold a
+/// `/` in it with a `.` after it. The answer is exact where it is no.
+#[cfg(feature = "alloc")]
 #[inline]
-pub(crate) fn count(bytes: &[u8], needle: u8) -> usize {
-    let len = bytes.len();
-    if len < 8 {
-        return bytes.iter().fold(0, |total, &byte| total + usize::from(byte == needle));
-    }
-    let in_word = |mask: u64| ((mask >> 7).wrapping_mul(ONES) >> 56) as usize;
-    let mut total = 0;
+pub(crate) fn common_prefix_watching(a: &[u8], b: &[u8]) -> (usize, bool) {
+    let len = a.len().min(b.len());
+    let Some(last) = len.checked_sub(WIDTH) else {
+        return (common_prefix(a, b), Lanes::short(a.get(..WIDTH - 1).unwrap_or(a)).slash_dot().any());
+    };
+    let mut found = Lanes::none();
     let mut at = 0;
-    while at + 8 <= len {
-        total += in_word(equal(word(bytes, at), needle));
-        at += 8;
+    loop {
+        // A step starts at the last byte of the one before it, so every pair of neighbours lies in one step.
+        let from = at.min(last);
+        let lanes = Lanes::at(a, from);
+        found = found.or(lanes.slash_dot());
+        if let Some(place) = lanes.differing(Lanes::at(b, from)).next() {
+            return (from + place, found.any());
+        }
+        if at >= last {
+            return (len, found.any());
+        }
+        at += WIDTH - 1;
     }
-    if at < len {
-        // The last word overlaps bytes already counted: the shift drops them.
-        total += in_word(equal(word(bytes, len - 8), needle) >> (8 * (8 - (len - at))));
+}
+
+/// How many bytes of `bytes` are a `/`, and whether one of them is followed by a `.`.
+#[cfg(feature = "alloc")]
+#[inline]
+pub(crate) fn count_slashes(bytes: &[u8]) -> (usize, bool) {
+    let Some(last) = bytes.len().checked_sub(WIDTH) else {
+        let lanes = Lanes::short(bytes);
+        return (lanes.equal(b'/').places().len(), lanes.slash_dot().any());
+    };
+    let first = Lanes::at(bytes, 0);
+    let (mut count, mut found) = (first.equal(b'/').places().len(), first.slash_dot());
+    let mut counted = WIDTH;
+    while counted < bytes.len() {
+        // A step starts at the last byte that is counted or before it, so every pair of neighbours lies in one step.
+        let from = (counted - 1).min(last);
+        let lanes = Lanes::at(bytes, from);
+        let new = Lanes::leading(u8::try_from(counted - from).unwrap_or(16)).not();
+        count += lanes.equal(b'/').and(new).places().len();
+        found = found.or(lanes.slash_dot());
+        counted = from + WIDTH;
     }
-    total
+    (count, found.any())
 }
 
 /// Whether `bytes` holds `needle` before its first `stop`, or anywhere when it holds no `stop`.

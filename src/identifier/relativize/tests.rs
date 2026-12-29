@@ -424,6 +424,29 @@ fn resolutions_longer_than_the_stack_buffer_are_checked_in_a_string() {
     }
 }
 
+#[test]
+fn a_dot_segment_of_the_base_is_seen_at_every_place() {
+    let longest = if cfg!(miri) { 4 } else { 24 };
+    for shared in 0..longest {
+        for rest in 0..longest {
+            let (shared, rest) = ("s".repeat(shared), "r".repeat(rest));
+            for tail in ["./x", "../x", ".x/y", "x/./y", "x/../y", "x/..", "x/.y"] {
+                let base = std::format!("http://h/{shared}/{rest}/{tail}");
+                for target in [
+                    std::format!("http://h/{shared}/{rest}/"),
+                    std::format!("http://h/{shared}/{rest}/z"),
+                    std::format!("http://h/{shared}/z?q"),
+                    std::format!("http://h/{shared}/{rest}/{tail}"),
+                ] {
+                    let (base, target) = (iri(&base), iri(&target));
+                    let reference = target.relative_to(&base);
+                    assert_eq!(reference.resolve_against(&base), target.resolve_against(&base), "{target} against {base}");
+                }
+            }
+        }
+    }
+}
+
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn a_reference_past_4_gib_gives_way_to_the_target() {
@@ -437,12 +460,14 @@ fn a_reference_past_4_gib_gives_way_to_the_target() {
         prefix: "",
         from,
         reads: true,
+        dots: false,
     };
     let far = Plan {
         ups: usize::MAX / 4,
         prefix: "",
         from,
         reads: true,
+        dots: false,
     };
     assert!(near.fits_layout(base, target));
     assert!(!far.fits_layout(base, target));

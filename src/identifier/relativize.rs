@@ -36,6 +36,8 @@ struct Plan {
     /// with `//`, or whose first segment holds a `:`, would read as one with an authority or a scheme. Such a reference
     /// resolves elsewhere than the target, whose own scheme comes first, so the caller takes the next rule.
     reads: bool,
+    /// Whether the path of the base may hold a dot segment past what the two texts share.
+    dots: bool,
 }
 
 /// The bytes `../` that climb one level.
@@ -103,7 +105,7 @@ fn relativize<C: Charset>(base: Parsed<'_>, target: Parsed<'_>) -> (String, Layo
     let has_authority = target.layout.has_authority();
     let head = target.layout.authority_end();
     // One comparison of the texts tells how much of each component the two share.
-    let shared = search::common_prefix(base.text.as_bytes(), target.text.as_bytes());
+    let (shared, dots_shared) = search::common_prefix_watching(base.text.as_bytes(), target.text.as_bytes());
     if shared < head || base.layout.authority_end() != head || base.layout.scheme_end() != target.layout.scheme_end() {
         let same_scheme = same(base.scheme_part(), target.scheme_part());
         return if same_scheme && has_authority && base.layout.has_authority() {
@@ -123,7 +125,8 @@ fn relativize<C: Charset>(base: Parsed<'_>, target: Parsed<'_>) -> (String, Layo
         // Under an authority both paths are empty or start with `/`. Where neither has a dot segment, a merge keeps the
         // shared directory and restates the rest of the target's path, and nothing else in it changes. The directory
         // they share is the base's, so the suffix is all that is left of the target to look at.
-        let certain = has_authority && !dots && target.layout.path_end() > target.layout.authority_end() && !has_dot_segments(base.path());
+        let watched = dots_shared || plan.dots;
+        let certain = has_authority && !dots && target.layout.path_end() > target.layout.authority_end() && (!watched || !has_dot_segments(base.path()));
         if certain || resolves_to_target::<C>(base, target, Parsed { text: &text, layout }) {
             return (text, layout);
         }
@@ -179,6 +182,7 @@ fn within_authority(base: Parsed<'_>, target: Parsed<'_>, shared: usize) -> Opti
         prefix: "",
         from,
         reads: true,
+        dots: false,
     };
     if ends(layout.query_end(), base.layout.query_end()) {
         return Some(suffix(layout.query_end()));
@@ -212,6 +216,7 @@ fn same_path(path: &str, start: usize) -> Option<Plan> {
         prefix,
         from: start + last,
         reads: true,
+        dots: false,
     })
 }
 
@@ -226,6 +231,7 @@ fn relative_path(base: Parsed<'_>, target: Parsed<'_>, shared: usize) -> Plan {
             prefix: "",
             from: start,
             reads: bare_is_plain(target_path),
+            dots: true,
         };
     }
     // The segments the two share are those of their longest common prefix, up to its last `/`.
@@ -233,7 +239,7 @@ fn relative_path(base: Parsed<'_>, target: Parsed<'_>, shared: usize) -> Plan {
     let shared = search::rfind(target_path.as_bytes().get(..common).unwrap_or_default(), b'/').map_or(0, |slash| slash + 1);
     let base_rest = base_path.get(shared..).unwrap_or_default();
     let target_rest = target_path.get(shared..).unwrap_or_default();
-    let ups = search::count(base_rest.as_bytes(), b'/');
+    let (ups, dots) = search::count_slashes(base_rest.as_bytes());
     let prefix = if ups > 0 {
         ""
     } else if target_rest.is_empty() {
@@ -252,6 +258,7 @@ fn relative_path(base: Parsed<'_>, target: Parsed<'_>, shared: usize) -> Plan {
         prefix,
         from: start + shared,
         reads: true,
+        dots: dots || base_rest.starts_with('.'),
     }
 }
 
