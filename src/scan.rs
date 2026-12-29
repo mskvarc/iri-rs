@@ -254,7 +254,16 @@ pub(crate) mod runtime {
         };
         match ends.layout() {
             Some(layout) if follows::<F>(layout.scheme_end()) => Ok(layout),
-            _ => left::<C, F>(bytes, ends),
+            // The text is a reference, so all that is wrong with it is its scheme, or the lack of one.
+            Some(_) => Err(SyntaxError::new(
+                0,
+                if matches!(F::SCHEME, SchemeRule::Forbidden) {
+                    Reason::UnexpectedScheme
+                } else {
+                    Reason::MissingScheme
+                },
+            )),
+            None => left::<C, F>(bytes, ends),
         }
     }
 
@@ -269,9 +278,8 @@ pub(crate) mod runtime {
         }
     }
 
-    /// [`parse`] of a text for which the kernel `whole` gave `ends` and no layout that `F` takes: the error of a known
-    /// fault, or what the scanner finds. The scanner has a call of its own, because its many registers would be saved
-    /// for every fault.
+    /// [`parse`] of a text for which the kernel `whole` gave `ends` and no layout: the error of a known fault, or what
+    /// the scanner finds. The scanner has a call of its own, because its many registers would be saved for every fault.
     #[inline(never)]
     fn left<C: Charset, F: Form>(bytes: &[u8], ends: Ends) -> Result<Layout, SyntaxError> {
         let Some((_, at, component)) = ends.fault().filter(|fault| follows::<F>(fault.0)) else {
