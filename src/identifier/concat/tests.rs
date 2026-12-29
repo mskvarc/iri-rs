@@ -1,5 +1,6 @@
 use std::{
     borrow::ToOwned,
+    cell::Cell,
     ops::Deref,
     string::{String, ToString},
 };
@@ -89,6 +90,39 @@ fn a_suffix_may_change_the_components_before_it() {
     for head in ["", "a", "/", "b/c", "?", "#", "//a"] {
         for suffix in ["", ":", ":b", "/", "//b", "/b", "?q", "#f", "@b", ":80", ":x"] {
             check::<Reference>(head, suffix);
+        }
+    }
+}
+
+/// A storage that gives its two texts in turns.
+struct Turning {
+    /// The two texts.
+    texts: [&'static str; 2],
+    /// How many times `deref` was called.
+    calls: Cell<usize>,
+}
+
+impl Deref for Turning {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.texts[self.calls.replace(self.calls.get() + 1) % 2]
+    }
+}
+
+/// The layout of the first text says nothing of the second, which the join copies. The result owns a `String`, whose
+/// components are read without a test, so its layout has to be tested here.
+#[test]
+fn a_storage_that_changes_its_text_gives_a_layout_that_fits() {
+    for texts in [
+        ["http://ab/c/d", "a:\u{e9}\u{e9}"],
+        ["a:\u{e9}\u{e9}", "http://ab/c/d"],
+        ["http://ab/c?d", "\u{e9}"],
+    ] {
+        let storage = Turning { texts, calls: Cell::new(0) };
+        let joined = Identifier::<Turning, Unicode, Full>::parse(storage).unwrap().concat("n\u{e9}");
+        if let Ok(joined) = joined {
+            assert!(joined.layout.fits_text(joined.as_str()), "{texts:?}");
         }
     }
 }

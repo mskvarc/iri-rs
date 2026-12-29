@@ -42,6 +42,12 @@ fn a_wrong_layout_never_panics() {
         layout: Layout::new(1, 2, 2, 2),
     };
     assert_eq!((split.scheme(), split.get(1..2)), (Some(""), ""));
+    // Both ends lie in the text, but the second before the first.
+    let turned = Parsed {
+        text: "abcd",
+        layout: Layout::new(0, 3, 1, 1),
+    };
+    assert_eq!(turned.path(), "");
 }
 
 #[cfg(target_pointer_width = "64")]

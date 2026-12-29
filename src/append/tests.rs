@@ -139,6 +139,8 @@ fn escapes_take_their_normal_form() {
         ("%4", "%4"),
         ("%4g%g4%\u{e9}\u{e9}", "%4g%g4%\u{e9}\u{e9}"),
         ("%%41", "%A"),
+        // The neighbours of the hex digits.
+        ("%4/%4:%4@%4G%4`%:4%@1%`1", "%4/%4:%4@%4G%4`%:4%@1%`1"),
     ] {
         // The same escapes at every place of a step.
         for before in (0..20).step_by(if cfg!(miri) { 6 } else { 1 }) {
