@@ -261,14 +261,14 @@ pub(crate) fn is_ascii(text: &str) -> bool {
         return !Lanes::short(bytes).any_beyond_ascii();
     };
     let mut seen = Lanes::at(bytes, last);
-    let mut at = 0;
     // Four steps at once while they fit, which spares three of four tests of the loop.
-    while at + 4 * WIDTH <= last {
-        let first = Lanes::at(bytes, at).or(Lanes::at(bytes, at + WIDTH));
-        let second = Lanes::at(bytes, at + 2 * WIDTH).or(Lanes::at(bytes, at + 3 * WIDTH));
-        seen = seen.or(first.or(second));
-        at += 4 * WIDTH;
+    let (blocks, _) = bytes.as_chunks::<{ 4 * WIDTH }>();
+    for block in blocks {
+        for quarter in block.as_chunks().0 {
+            seen = seen.or(Lanes::new(quarter));
+        }
     }
+    let mut at = blocks.len() * 4 * WIDTH;
     while at < last {
         seen = seen.or(Lanes::at(bytes, at));
         at += WIDTH;
