@@ -1,5 +1,63 @@
 # Changelog
 
+## [5.2.0](https://github.com/mskvarc/iri-rs/compare/v5.1.0...v5.2.0) - 2026-12-29
+
+### Changes
+
+#### 🚀 Features
+
+- **normalize:** add `into_normalized_cow`
+
+#### ⚡ Performance
+
+- **mapping:** test short texts for ASCII at once
+- **normalize:** check escapes at ssse3
+- **relativize:** watch for dots while comparing
+- **mapping:** test for ASCII 64 bytes at once
+- **normalize:** check escapes with vectors
+- **parse:** refuse references after one scan
+- **scan:** settle references with an early `?`
+- **scan:** keep what the first pass found
+- **resolve:** merge a relative path in one call
+- **scan:** drop a branch that nothing reaches
+- **scan:** scan whole texts at ssse3
+- **parse:** scan bytes once at every level
+- **scan:** read IRIs beyond ASCII in one pass
+- **mapping:** count bytes beyond ASCII in words
+- **relativize:** compare merged paths alone
+- **edit:** replace a fragment in one step
+- keep a layout that is known to fit
+- **scan:** settle short texts and ports faster
+- **normalize:** settle most texts in one pass
+- read components without a bounds test
+- **resolve:** write each result in one pass
+- **layout:** test the ends of a component once
+- **scan:** find components with bitmaps
+
+#### 📚 Documentation
+
+- rewrite the README, add guides and examples
+- correct the uses of `unsafe` and a base
+- bring comments and the README up to date
+
+#### 🧪 Tests
+
+- **normalize:** see a difference at every place
+- **lanes:** try fewer escapes under miri
+- **scan:** fix the longest text of the scan
+- **search:** watch a text longer than its prefix
+- cover urn directories and kept buffers
+- close gaps that mutants showed
+- **scan:** check escapes that a step cuts
+- **scan:** run miri on the x86 kernels
+- **concat:** compare the components with a parse
+- **append:** finish every writer
+- **scan:** try every sequence of grammar pieces
+
+#### 🧹 Chores
+
+- update dependencies
+
 ## [5.1.0](https://github.com/mskvarc/iri-rs/compare/v5.0.0...v5.1.0) - 2026-12-27
 
 ### Highlights
