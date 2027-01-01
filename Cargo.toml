@@ -59,7 +59,7 @@ urn-rs = { version = "2.1.1", optional = true, default-features = false }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 fluent-uri = "=0.4.1"
 iri-rs-4 = { package = "iri-rs", version = "=4.1.1", features = ["idna"] }
-iri-string = "=0.7.16"
+iri-string = "=0.7.17"
 libc = "0.2.192"
 oxiri = "=0.3.1"
 proptest = "1.12.0"
