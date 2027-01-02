@@ -2,6 +2,8 @@
 "http://"
 "https://"
 "file:///"
+"file:/"
+"//localhost"
 "urn:"
 "URN:"
 "urn:example:"

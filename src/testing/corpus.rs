@@ -54,6 +54,11 @@ pub(crate) const CORPUS: &[&str] = &[
     "foo:/a/../b",
     "foo:/b",
     "foo:b",
+    "file:/a",
+    "file:///a",
+    "file://localhost/a",
+    "file:/.//a",
+    "file:a",
     "http://a/?Q=%7e",
     "http://a/?Q=~",
     "http://a/?q=~",
@@ -120,7 +125,7 @@ pub(crate) const RELATIVE_INPUTS: &[&str] = &[
 ];
 
 /// The schemes, one with a NID, so that the path may make a URN, and `""` for none.
-pub(crate) const SCHEMES: &[&str] = &["http:", "HTTP:", "foo:", "urn:", "urn:ex:", "s:", ""];
+pub(crate) const SCHEMES: &[&str] = &["http:", "HTTP:", "foo:", "file:", "urn:", "urn:ex:", "s:", ""];
 /// The authorities, `""` for none.
 pub(crate) const AUTHORITIES: &[&str] = &[
     "",
@@ -135,6 +140,9 @@ pub(crate) const AUTHORITIES: &[&str] = &[
     "//\u{e9}.org",
     "//%61",
     "//h:",
+    "//localhost",
+    "//LOCALHOST:",
+    "//%6Cocalhost",
 ];
 /// The segments.
 pub(crate) const SEGMENTS: &[&str] = &[

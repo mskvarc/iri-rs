@@ -164,7 +164,7 @@ fn the_readable_normal_form_writes_a_domain_name_in_unicode() {
 /// IRIs whose parts have several spellings: schemes and hosts in both cases, default ports, escapes in both hex cases
 /// beside the characters they encode, dot segments, and URNs with and without a rule of their namespace.
 fn spelled_iris() -> impl Strategy<Value = String> {
-    let scheme = select(&["http:", "HTTPS:", "ws:", "ftp:", "foo:", "urn:uuid:", "URN:Example:", "urn:"][..]);
+    let scheme = select(&["http:", "HTTPS:", "ws:", "ftp:", "foo:", "file:", "urn:uuid:", "URN:Example:", "urn:"][..]);
     let authority = select(
         &[
             "",
@@ -177,6 +177,7 @@ fn spelled_iris() -> impl Strategy<Value = String> {
             "//[::0:1]:",
             "//xn--a.example",
             "//\u{ad}",
+            "//%6CocalHost:",
         ][..],
     );
     let piece = select(

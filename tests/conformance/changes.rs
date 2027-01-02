@@ -6,7 +6,8 @@
 //!   check. `normalized()`, `normalized_for_scheme()` and `equivalent()` take its RFC 8141 section 3.1 normal form,
 //!   `resolve_against()` gives it back as written, and `relative_to()` writes no relative path for it.
 //! - [`scheme_steps_changed`]: `normalized_for_scheme()` drops the default ports of `ws`, `wss` and `ftp`, writes a
-//!   port without its leading zeros, and gives an empty path under an authority as `/` under every scheme.
+//!   port without its leading zeros, gives an empty path under an authority as `/` under every scheme, and gives a local
+//!   file the empty authority, so `file:/a` and `file://localhost/a` become `file:///a`.
 //! - [`ipv6_form_changed`]: `normalized()`, `normalized_for_scheme()` and `equivalent()` write an IPv6 literal in the
 //!   form of RFC 5952 section 4.
 //! - [`empty_first_segment_kept`]: `normalized()`, `normalized_for_scheme()` and `equivalent()` keep an empty segment
@@ -59,15 +60,40 @@ pub fn is_urn(production: Production, input: &str) -> bool {
     v5::is_urn(production, input)
 }
 
-/// Whether 5.0 changes `normalized_for_scheme()` of an identifier with `components`. It does when the port has a
-/// leading zero, when the scheme is `ws`, `wss` or `ftp` and the port is its default, and when the path under an
-/// authority is empty and the scheme is any other than `http` and `https`.
+/// Whether `host` is `localhost` in any letter case, where the escape of a letter stands for it.
+fn is_localhost(host: &str) -> bool {
+    let mut host = host.to_ascii_lowercase();
+    for letter in "localhost".chars() {
+        for spelling in [letter, letter.to_ascii_uppercase()] {
+            host = host.replace(&format!("%{:02x}", u32::from(spelling)), &letter.to_string());
+        }
+    }
+    host == "localhost"
+}
+
+/// Whether an identifier with `components` and the scheme `file` names a local file without the empty authority: it has
+/// no authority and a path that starts with `/`, or the host `localhost` without user info and without a port. RFC 3986
+/// section 6.2.3 writes the default of a scheme as the empty authority.
+fn local_file_rewritten(components: &Components) -> bool {
+    match &components.authority {
+        None => components.path.starts_with('/'),
+        Some(authority) => !authority.contains('@') && matches!(host_and_port(authority), (host, None | Some("")) if is_localhost(host)),
+    }
+}
+
+/// Whether the crate changes `normalized_for_scheme()` of an identifier with `components` since 4.1.1. It does when the
+/// port has a leading zero, when the scheme is `ws`, `wss` or `ftp` and the port is its default, when the path under an
+/// authority is empty and the scheme is any other than `http` and `https`, and when [`local_file_rewritten`] holds under
+/// the scheme `file`.
 #[must_use]
 pub fn scheme_steps_changed(components: &Components) -> bool {
+    let scheme = components.scheme.as_deref().map(str::to_ascii_lowercase);
+    if scheme.as_deref() == Some("file") && local_file_rewritten(components) {
+        return true;
+    }
     let Some(authority) = &components.authority else {
         return false;
     };
-    let scheme = components.scheme.as_deref().map(str::to_ascii_lowercase);
     if let (_, Some(port)) = host_and_port(authority) {
         if port.len() > 1 && port.starts_with('0') {
             return true;

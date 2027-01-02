@@ -111,9 +111,13 @@ Some parts would be read as something else in their new place. `compose` and the
 | `http://a`<br>`http://a:`<br>`http://a:80`<br>`http://a:080/` | `http://a/` |
 | `foo://a` | `foo://a/`, because the RFC asks for the `/` in general |
 | `ssh://a:22/` | No change, because `iri-rs` doesn't know this port |
+| `file:/a`<br>`file://localhost/a`<br>`file://LOCALHOST/a` | `file:///a`, because all of them mean a file on your own computer ([§&nbsp;3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)) |
+| `file://localhost:80/a` | No change, because the host stays if there is a port or user information |
+| `file:a` | No change, because the path of a `file` URI starts with `/` ([RFC&nbsp;8089, §&nbsp;2](https://www.rfc-editor.org/rfc/rfc8089#section-2)) |
 
 - The known default ports are those of `http`, `https`, `ws`, `wss` and `ftp`. `Scheme::default_port()` returns them.
-- Apart from [URNs](#urns), `iri-rs` knows no other rule of a scheme. For example, it keeps the case of the host in `mailto:me@EXAMPLE.org`.
+- RFC 8089 allows both `file:/a` and `file:///a`. `iri-rs` writes the second, because section 6.2.3 asks for the empty authority there.
+- Apart from these and the rules for [URNs](#urns), `iri-rs` knows no rule of a scheme. For example, it keeps the case of the host in `mailto:me@EXAMPLE.org`.
 
 ## IRIs and URIs
 

@@ -33,8 +33,18 @@ struct AuthorityPieces<'a> {
     host: Cow<'a, str>,
     /// The port as the rung writes it.
     port: Option<&'a str>,
-    /// Whether the port differs from the text.
-    port_changed: bool,
+    /// Whether the scheme-based rung changes the port or writes the [`EMPTY`](AuthorityPieces::EMPTY) authority.
+    changed: bool,
+}
+
+impl AuthorityPieces<'static> {
+    /// The empty authority, which the scheme-based rung writes for a local file where the text has another or none.
+    const EMPTY: AuthorityPieces<'static> = AuthorityPieces {
+        user_info: None,
+        host: Cow::Borrowed(""),
+        port: None,
+        changed: true,
+    };
 }
 
 /// The components of a normal form.
@@ -60,6 +70,31 @@ pub(crate) struct Pieces<'a> {
     /// The fragment, percent-normalised.
     fragment: Option<Cow<'a, str>>,
 }
+
+/// Whether the scheme-based rung writes the [`EMPTY`](AuthorityPieces::EMPTY) authority before `path`, in place of
+/// `authority`, where the two and `scheme` are in their normal form. It does for a local file whose authority is absent
+/// or is `localhost` alone.
+///
+/// To the scheme `file`, "no authority, an empty host, and "localhost" all mean the end-user's machine" (RFC 3986
+/// section 3.2.2), and a reference to such a default "should be normalized to an empty authority" (section 6.2.3). That
+/// section keeps the host beside user info or a port. Without an authority, a text whose path does not start with `/` is
+/// no `file` URI (RFC 8089 section 2), and stays as it is.
+fn is_local_file(scheme: Option<&str>, authority: Option<&AuthorityPieces<'_>>, path: &str) -> bool {
+    scheme == Some("file")
+        && match authority {
+            Some(AuthorityPieces {
+                user_info: None,
+                host,
+                port: None,
+                ..
+            }) => host == "localhost",
+            Some(_) => false,
+            None => path.starts_with('/'),
+        }
+}
+
+/// The only text of a scheme and an authority in their normal form for which [`is_local_file`] holds.
+const LOCAL_FILE: &str = "file://localhost";
 
 /// The default port of `scheme`, which the scheme-based rung drops.
 const fn default_port(scheme: &str) -> Option<u16> {
@@ -135,7 +170,7 @@ fn authority(authority: &str, steps: Steps, default: Option<u16>) -> AuthorityPi
         user_info: user_info.map(percent),
         host: host(host_text),
         port: written,
-        port_changed: written != port_text,
+        changed: written != port_text,
     }
 }
 
@@ -144,8 +179,9 @@ fn authority(authority: &str, steps: Steps, default: Option<u16>) -> AuthorityPi
 ///
 /// It holds when every escape is normal, in uppercase hex and of no `unreserved` character, the host has no escape and
 /// is in its normal form, the scheme has no uppercase letter, and the path loses no dot segment and needs no guard, and
-/// on the scheme-based rung when the port and the empty path need no change either. Each of these leaves its piece
-/// borrowed, so where it holds, [`Pieces::is_unchanged`] holds too. Where it fails, the pieces decide.
+/// on the scheme-based rung when the port, the empty path and the authority of a local file need no change either. Each
+/// of these leaves its piece borrowed, so where it holds, [`Pieces::is_unchanged`] holds too. Where it fails, the pieces
+/// decide.
 ///
 /// The [`glance`](crate::identifier::normalize::glance::glance) at the text settles most of it for most texts, and only
 /// what it leaves open is looked at again.
@@ -166,10 +202,16 @@ pub(crate) fn is_plainly_normal(parsed: Parsed<'_>, steps: Steps, seen: Glance) 
     let path = parsed.path();
     if layout.has_authority() {
         // The path is empty or starts with `/`, so it needs no guard and has no dot segment without a `/` before it.
-        if steps == Steps::Scheme && ((path.is_empty() && layout.has_scheme()) || !has_normal_port(parsed)) {
+        if steps == Steps::Scheme
+            && ((path.is_empty() && layout.has_scheme()) || !has_normal_port(parsed) || parsed.get(..layout.authority_end()) == LOCAL_FILE)
+        {
             return false;
         }
         return !seen.dots || !has_dot_segments(path);
+    }
+    if steps == Steps::Scheme && parsed.text.starts_with("file:/") {
+        // A local file without an authority, which gets the empty one.
+        return false;
     }
     let context = if layout.has_scheme() { Context::Scheme } else { Context::Bare };
     guard(context, path).is_empty() && !loses_dots(path, context)
@@ -219,6 +261,9 @@ pub(crate) fn write_plain(parsed: Parsed<'_>, steps: Steps, seen: Glance) -> Opt
             append(&mut out, port);
         }
     }
+    if steps == Steps::Scheme && out == LOCAL_FILE {
+        out.truncate(layout.scheme_end() + 2);
+    }
     let authority_end = out.len();
     if path.is_empty() && steps == Steps::Scheme && layout.has_scheme() {
         out.push('/');
@@ -264,6 +309,8 @@ impl<'a> Pieces<'a> {
             Steps::Scheme => scheme_text.and_then(default_port),
         };
         let authority = parsed.authority().map(|text| authority(text, steps, default));
+        let local = steps == Steps::Scheme && is_local_file(scheme.as_deref(), authority.as_ref(), parsed.path());
+        let authority = if local { Some(AuthorityPieces::EMPTY) } else { authority };
         let context = Context::of(scheme_text.as_ref(), authority.as_ref());
         let rooted = steps == Steps::Scheme && authority.is_some() && scheme.is_some();
         let path = percent(parsed.path());
@@ -288,7 +335,7 @@ impl<'a> Pieces<'a> {
             && self
                 .authority
                 .as_ref()
-                .is_none_or(|authority| authority.user_info.as_ref().is_none_or(borrowed) && borrowed(&authority.host) && !authority.port_changed)
+                .is_none_or(|authority| authority.user_info.as_ref().is_none_or(borrowed) && borrowed(&authority.host) && !authority.changed)
             && self.prefix.is_empty()
             && !self.dots
             && borrowed(&self.path)

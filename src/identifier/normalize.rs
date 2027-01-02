@@ -94,6 +94,8 @@ pub enum SyntaxBased {}
 /// loses its leading zeros, the default port of `http`, `https`, `ws`, `wss` and `ftp` is dropped, and an empty path
 /// under an authority becomes `/` in an identifier with a scheme.
 ///
+/// Under the scheme `file` a local file has the empty authority, so `file:/a` and `file://localhost/a` are `file:///a`.
+///
 /// For a URN that RFC 8141 accepts, it is the RFC 8141 section 3.1 normal form, as on the [`SyntaxBased`] rung, with
 /// the rules of the URN's namespace that urn-rs knows: the UUID of a `urn:uuid:` URN is in lowercase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -372,6 +374,11 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// (443) and `ftp` (21) dropped, and an empty path under an authority written `/` in an identifier with a scheme. A
     /// reference without a scheme keeps its empty path, since its scheme comes from its base.
     ///
+    /// The scheme `file` reads no authority, an empty one and `localhost` alike (RFC 3986 section 3.2.2, RFC 8089
+    /// section 2), and section 6.2.3 writes such a default as the empty authority. So `file:/a` and
+    /// `file://localhost/a` become `file:///a`, whatever the letter case of `localhost`. Any other host stays, and so
+    /// does `localhost` with user info or a port. `file:a` stays too, because the path of a `file` URI starts with `/`.
+    ///
     /// For an identifier that RFC 8141 accepts as a URN, it is the RFC 8141 section 3.1 normal form, as
     /// [`normalized`](Identifier::normalized) gives it, with the rules of the URN's namespace that urn-rs knows. RFC
     /// 8141 lets a namespace add such rules, and the one known is `uuid`: a UUID compares without regard to case, so
@@ -384,6 +391,8 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     ///
     /// let iri = Iri::parse("HTTP://a:080").unwrap();
     /// assert_eq!(iri.normalized_for_scheme().as_str(), "http://a/");
+    /// let file = Iri::parse("file://localhost/etc/hosts").unwrap();
+    /// assert_eq!(file.normalized_for_scheme().as_str(), "file:///etc/hosts");
     /// let urn = Iri::parse("URN:EXAMPLE:a%7e").unwrap();
     /// assert_eq!(urn.normalized_for_scheme().as_str(), "urn:example:a%7E");
     /// let uuid = Iri::parse("urn:uuid:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6").unwrap();
@@ -396,7 +405,8 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// # Panics
     ///
     /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
-    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    /// can reach it, through a `/`, the `//` of an empty authority, a path guard or a longer form of an IPv6 address that
+    /// the normal form writes.
     #[must_use]
     pub fn normalized_for_scheme(&self) -> Normalized<Identifier<Cow<'_, str>, C, F>, SchemeBased> {
         Normalized::new(self.to_normal(Steps::Scheme))
@@ -457,7 +467,8 @@ impl<'a, C: Charset, F: Form> Identifier<&'a str, C, F> {
     /// # Panics
     ///
     /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
-    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    /// can reach it, through a `/`, the `//` of an empty authority, a path guard or a longer form of an IPv6 address that
+    /// the normal form writes.
     #[must_use]
     pub fn into_normalized_for_scheme_cow(self) -> Normalized<Identifier<Cow<'a, str>, C, F>, SchemeBased> {
         to_rung(self)
@@ -482,7 +493,8 @@ impl<C: Charset, F: Form> Identifier<String, C, F> {
     /// # Panics
     ///
     /// When the result would be longer than 4 GiB, which `parse` rejects. Only a text within a few bytes of that length
-    /// can reach it, through a `/`, a path guard or a longer form of an IPv6 address that the normal form writes.
+    /// can reach it, through a `/`, the `//` of an empty authority, a path guard or a longer form of an IPv6 address that
+    /// the normal form writes.
     #[must_use]
     pub fn into_normalized_for_scheme(self) -> Normalized<Identifier<String, C, F>, SchemeBased> {
         Normalized::new(self.into_normal(Steps::Scheme))

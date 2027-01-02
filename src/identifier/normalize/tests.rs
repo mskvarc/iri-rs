@@ -414,6 +414,85 @@ fn normalized_for_scheme_takes_the_scheme_based_steps() {
     }
 }
 
+/// The scheme `file` reads no authority, an empty one and `localhost` alike (RFC 8089 section 2), so this rung writes the
+/// empty one for all three (RFC 3986 section 6.2.3), in every call that gives its form. Each row holds the text, its
+/// syntax-based form, which knows no scheme, and its scheme-based form.
+#[test]
+fn normalized_for_scheme_writes_the_empty_authority_for_a_local_file() {
+    for (text, syntax, scheme) in [
+        ("file:/a", "file:/a", "file:///a"),
+        ("file:///a", "file:///a", "file:///a"),
+        ("file://localhost/a", "file://localhost/a", "file:///a"),
+        ("file://LOCALHOST/a", "file://localhost/a", "file:///a"),
+        ("FILE:/a", "file:/a", "file:///a"),
+        ("FILE://LocalHost/A", "file://localhost/A", "file:///A"),
+        // The other steps come first: the empty port goes, an escape is decoded, and the empty path gets its `/`.
+        ("file://localhost:/a", "file://localhost:/a", "file:///a"),
+        ("file://:/a", "file://:/a", "file:///a"),
+        ("file://%6Cocalhost/a", "file://localhost/a", "file:///a"),
+        ("file://%4COCALHOST:/%7e", "file://localhost:/~", "file:///~"),
+        ("file://localhost", "file://localhost", "file:///"),
+        ("file://localhost?q", "file://localhost?q", "file:///?q"),
+        ("file://", "file://", "file:///"),
+        ("file:/", "file:/", "file:///"),
+        // The query and the fragment move with the path, and dot segments go as they do under any authority.
+        ("file:/a?q#f", "file:/a?q#f", "file:///a?q#f"),
+        ("file://localhost/a?q#f", "file://localhost/a?q#f", "file:///a?q#f"),
+        ("file:/a/../%7e?%7e#%7e", "file:/~?~#~", "file:///~?~#~"),
+        ("file://localhost/a/../b?q#f", "file://localhost/b?q#f", "file:///b?q#f"),
+        ("file:/..", "file:/", "file:///"),
+        // A path that starts with `//` needs no guard under an authority.
+        ("file:/.//a", "file:/.//a", "file:////a"),
+        ("file:/a/..//b", "file:/.//b", "file:////b"),
+        ("file://localhost//a", "file://localhost//a", "file:////a"),
+        // Any other host stays, and so does `localhost` with a port or with user info, even an empty one.
+        ("file://host/a", "file://host/a", "file://host/a"),
+        ("file://localhost:80/a", "file://localhost:80/a", "file://localhost:80/a"),
+        ("file://localhost:0/a", "file://localhost:0/a", "file://localhost:0/a"),
+        ("file://user@localhost/a", "file://user@localhost/a", "file://user@localhost/a"),
+        ("file://@localhost/a", "file://@localhost/a", "file://@localhost/a"),
+        ("file://@/a", "file://@/a", "file://@/a"),
+        ("file://localhost./a", "file://localhost./a", "file://localhost./a"),
+        ("file://localhosts/a", "file://localhosts/a", "file://localhosts/a"),
+        ("file://127.0.0.1/a", "file://127.0.0.1/a", "file://127.0.0.1/a"),
+        ("file://[::1]/a", "file://[::1]/a", "file://[::1]/a"),
+        // The path of a `file` URI starts with `/`, and `%2F` is no `/`.
+        ("file:a", "file:a", "file:a"),
+        ("file:a/../b", "file:a/../b", "file:a/../b"),
+        ("file:%2Fa", "file:%2Fa", "file:%2Fa"),
+        ("file:", "file:", "file:"),
+        ("file:?q", "file:?q", "file:?q"),
+        // The rule is that of one scheme, so a reference without a scheme and any other scheme keep what they have.
+        ("//localhost/a", "//localhost/a", "//localhost/a"),
+        ("/a", "/a", "/a"),
+        ("files:/a", "files:/a", "files:/a"),
+        ("foo:/a", "foo:/a", "foo:/a"),
+        ("foo://localhost/a", "foo://localhost/a", "foo://localhost/a"),
+        ("http://localhost/a", "http://localhost/a", "http://localhost/a"),
+    ] {
+        normalizes(&[(text, syntax)]);
+        let (source, expected) = (reference(text), reference(scheme));
+        let borrowed = source.normalized_for_scheme();
+        assert_eq!(borrowed.as_str(), scheme, "{text:?}");
+        assert_eq!(testing::components(borrowed.as_inner()), testing::components(&expected), "{text:?}");
+        let lent = source.into_normalized_for_scheme_cow();
+        assert_eq!(lent.as_str(), scheme, "{text:?} over the text");
+        assert_eq!(testing::components(lent.as_inner()), testing::components(&expected), "{text:?} over the text");
+        let owned = source.into_owned().into_normalized_for_scheme();
+        assert_eq!(owned.as_str(), scheme, "{text:?} over its buffer");
+        assert_eq!(
+            testing::components(owned.as_inner()),
+            testing::components(&expected),
+            "{text:?} over its buffer"
+        );
+        assert_eq!(source.equivalent(&expected), syntax == scheme, "{text:?} and {scheme:?}");
+        assert!(
+            matches!(expected.into_normalized_for_scheme_cow().into_inner().into_inner(), Cow::Borrowed(lent) if ptr::eq(lent, scheme)),
+            "{scheme:?} is normal"
+        );
+    }
+}
+
 /// The CORPUS, every seventh entry of it under Miri.
 fn corpus() -> impl Iterator<Item = &'static &'static str> {
     CORPUS.iter().step_by(if cfg!(miri) { 7 } else { 1 })
@@ -654,6 +733,26 @@ proptest::proptest! {
         let again = scheme.normalized();
         proptest::prop_assert_eq!(again.as_str(), scheme.as_str(), "the scheme-based form of {} is not syntax-normal", text);
     }
+
+    /// Every spelling of a local file has one scheme-based form: `file://` before the path, the query and the fragment in
+    /// their own normal form.
+    #[test]
+    fn every_spelling_of_a_local_file_has_one_form(
+        scheme in select(&["file:", "FILE:"][..]),
+        authority in select(&["", "//", "//:", "//localhost", "//LocalHost:", "//%6Cocalhost", "//LOCALHOS%54:"][..]),
+        segments in collection::vec(select(&["", "a", "A", ".", "..", "%2E", "%2e%2E", "a:b", "%7e", "%2f"][..]), 0..=5),
+        tail in select(&["", "?", "?%7e", "#", "?q#%7E"][..]),
+    ) {
+        // Without an authority the path must not start with `//`, which would be one.
+        let guard = if authority.is_empty() && segments.len() > 1 && segments[0].is_empty() { "/." } else { "" };
+        let rest = ["/", &segments.join("/"), tail].concat();
+        let (text, plain) = ([scheme, authority, guard, &rest].concat(), ["file://", &rest].concat());
+        let (source, plain) = (reference(&text), reference(&plain));
+        let (form, expected) = (source.normalized_for_scheme(), plain.normalized());
+        proptest::prop_assert_eq!(form.as_str(), expected.as_str(), "{}", text);
+        proptest::prop_assert_eq!(testing::components(form.as_inner()), testing::components(expected.as_inner()), "{}", text);
+        proptest::prop_assert!(matches!(form.normalized_for_scheme().into_inner().into_inner(), Cow::Borrowed(_)), "{}", form);
+    }
 }
 
 #[test]
@@ -729,6 +828,17 @@ fn the_plain_test_holds_for_plain_identifiers() {
         ("a:b/../c", true, true),
         ("a:b/%2E%2E/c", false, false),
         ("a:/b/../c", false, false),
+        ("file:///a", true, true),
+        ("file:/a", true, false),
+        ("file:a", true, true),
+        ("file://localhost/a", true, false),
+        ("file://localhost:/a", true, false),
+        ("file://localhost:80/a", true, true),
+        ("file://u@localhost/a", true, true),
+        ("file://host/a", true, true),
+        ("foo:/a", true, true),
+        ("foo://localhost/a", true, true),
+        ("//localhost/a", true, true),
         ("a/b", true, true),
         ("//h", true, true),
     ] {
