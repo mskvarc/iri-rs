@@ -79,6 +79,9 @@ pub trait Rung: sealed::Sealed + 'static {}
 /// escapes of `unreserved` characters decoded, other escapes in uppercase hex, dot segments removed, and an IPv6
 /// address in its RFC 5952 form. The case of the user info, path, query and fragment is kept.
 ///
+/// A path that follows a scheme and no authority and does not start with `/` keeps its dot segments, so
+/// `tag:x,2026:a/../b` is its own normal form.
+///
 /// Characters beyond ASCII stay as written: it applies neither the Unicode normalisation (NFC) of RFC 3987 section
 /// 5.3.2.2 nor a case mapping to them.
 ///
@@ -304,7 +307,8 @@ fn normal(parsed: Parsed<'_>, steps: Steps) -> Option<(String, Layout)> {
     let mut out = String::with_capacity(text.len());
     let layout = pieces.write(&mut out);
     if out == text {
-        // A path that keeps dot segments, such as `../a` and `./a:b`, is told normal only once it is written.
+        // A relative path that keeps dot segments, such as `../a` and `./a:b`, is told normal only once it is written,
+        // and so is a path after the guard `/.`.
         return None;
     }
     let urn = match urn::form(Parsed { text: &out, layout }, steps) {
@@ -320,11 +324,17 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// an IPv6 address in its RFC 5952 form. The case of the user info, path, query and fragment is kept, and so are
     /// the port and the order of query parameters. It borrows the text when the text is already in normal form.
     ///
-    /// Under a scheme or an authority the dot segments go as resolution removes them, so `foo:a/../../b` is `foo:/b`,
-    /// what it resolves to. Here `%2E` is a dot, because its escape is decoded first. Resolution reads the text as
-    /// written, where `%2E` is none, so `http://a/b/%2E%2E/..` resolves to `http://a/b/` and its normal form is
-    /// `http://a/`. A relative-path reference keeps the `..` segments that climb its future base and an empty segment
-    /// that comes first, as in `.//a`, and one whose path empties becomes `./`.
+    /// Under an authority, and in a path that starts with `/`, the dot segments go as resolution removes them, so
+    /// `foo:/a/../../b` is `foo:/b`, what it resolves to. Here `%2E` is a dot, because its escape is decoded first.
+    /// Resolution reads the text as written, where `%2E` is none, so `http://a/b/%2E%2E/..` resolves to `http://a/b/`
+    /// and its normal form is `http://a/`. A relative-path reference keeps the `..` segments that climb its future base
+    /// and an empty segment that comes first, as in `.//a`, and one whose path empties becomes `./`.
+    ///
+    /// A path that follows a scheme and no authority and does not start with `/` keeps its dot segments. RFC 3986
+    /// section 6.2.2.3 calls them "intended only for use within relative references", and the first segment of such a
+    /// path is often no directory. Without them `tag:x,2026:a/../b` and `tag:y,1999:z/../b` would both be `tag:/b`, a
+    /// false positive, which section 6.1 rules out. Resolution removes them as section 5.2 says, so `foo:a/../b` is its
+    /// own normal form and resolves to `foo:/b`.
     ///
     /// On an IRI characters beyond ASCII stay as written, with no Unicode normalisation and no case mapping, which RFC
     /// 3987 sections 5.3.2.1 and 5.3.2.2 describe. An escape of one stays escaped: section 5.3.2.3 aligns the two only
@@ -344,6 +354,8 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// assert_eq!(loopback.normalized().as_str(), "http://[::1]/");
     /// let urn = Iri::parse("URN:EXAMPLE:a/./b%7e").unwrap();
     /// assert_eq!(urn.normalized().as_str(), "urn:example:a/./b%7E");
+    /// let tag = Iri::parse("tag:x,2026:a/%2E%2E/b").unwrap();
+    /// assert_eq!(tag.normalized().as_str(), "tag:x,2026:a/../b");
     /// ```
     ///
     /// # Panics

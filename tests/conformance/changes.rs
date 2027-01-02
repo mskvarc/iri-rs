@@ -12,6 +12,9 @@
 //! - [`empty_first_segment_kept`]: `normalized()`, `normalized_for_scheme()` and `equivalent()` keep an empty segment
 //!   that comes first in a relative path, as in `.//a`. 4.1.1 dropped it, so `.//a` became `a`, which resolves
 //!   elsewhere.
+//! - [`rootless_dots_kept`]: `normalized()`, `normalized_for_scheme()` and `equivalent()` keep the dot segments of a
+//!   path that follows a scheme and no authority and does not start with `/`. 4.1.1 removed them, so
+//!   `tag:x,2026:a/../b` and `tag:y,1999:z/../b` both became `tag:/b`.
 //! - [`idna_host_emptied`]: `to_uri_with_idna_host()` keeps a host that UTS 46 `ToASCII` empties, such as one soft
 //!   hyphen, percent-encoded. 4.1.1 wrote it empty, so `https://\u{ad}/a/b` became `https:///a/b`.
 //! - [`idna_host_broken`]: `to_uri_with_idna_host()` keeps a host that `ToASCII` writes with a character no host may
@@ -116,6 +119,29 @@ pub fn empty_first_segment_kept(components: &Components) -> bool {
         }
     }
     false
+}
+
+/// Whether the normal forms and `equivalent()` of an identifier with `components` keep dot segments that 4.1.1 removed.
+/// They do when a path without a root follows a scheme and no authority and holds a dot segment, where `%2E` is a dot.
+/// RFC 3986 section 6.1 rules out the false positives that their removal gave.
+#[must_use]
+pub fn rootless_dots_kept(components: &Components) -> bool {
+    components.scheme.is_some()
+        && components.authority.is_none()
+        && !components.path.starts_with('/')
+        && components
+            .path
+            .replace("%2E", ".")
+            .replace("%2e", ".")
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."))
+}
+
+/// Whether [`ipv6_form_changed`], [`empty_first_segment_kept`] or [`rootless_dots_kept`] holds. Each changes both normal
+/// forms and `equivalent()`.
+#[must_use]
+pub fn normal_form_changed(components: &Components) -> bool {
+    ipv6_form_changed(components) || empty_first_segment_kept(components) || rootless_dots_kept(components)
 }
 
 /// Whether 4.1.1's `to_uri_with_idna_host()` gave `mapped`, a text that 4.1.1 itself does not accept as a URI

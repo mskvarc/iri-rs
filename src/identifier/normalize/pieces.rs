@@ -44,12 +44,12 @@ pub(crate) struct Pieces<'a> {
     scheme: Option<Cow<'a, str>>,
     /// The authority.
     authority: Option<AuthorityPieces<'a>>,
-    /// What comes before a path without dot segments: a path guard, or the `/` of an empty path under an authority.
+    /// What comes before a path that loses no dot segment: a path guard, or the `/` of an empty path under an
+    /// authority.
     prefix: &'static str,
-    /// The path, percent-normalised, with its dot segments when `dots` says so.
+    /// The path, percent-normalised, with its dot segments.
     path: Cow<'a, str>,
-    /// Whether the path has dot segments, which [`Pieces::write`] removes as it writes the path, and the prefix after
-    /// it.
+    /// Whether the path [`loses_dots`], which [`Pieces::write`] removes as it writes the path, and the prefix after it.
     dots: bool,
     /// What comes before the path.
     context: Context,
@@ -89,20 +89,32 @@ fn port(port: Option<&str>, steps: Steps, default: Option<u16>) -> Option<&str> 
     }
 }
 
-/// What comes before `path`, a normal path without dot segments: the `/` of an empty path where `rooted` says so, or
-/// the guard of `context`.
+/// What comes before `path`, a path in its normal form: the `/` of an empty path where `rooted` says so, or the guard
+/// of `context`.
 fn prefix(context: Context, rooted: bool, path: &str) -> &'static str {
     if rooted && path.is_empty() { "/" } else { guard(context, path) }
 }
 
-/// Appends `decoded`, a percent-normalised path, to `out` without its dot segments. `out` holds what comes before the
-/// path, which is nothing for a relative-path reference.
+/// Whether the normal form of `decoded`, a percent-normalised path in `context`, loses dot segments. It does where the
+/// path holds one, unless the path follows a scheme and no authority and does not start with `/`.
+///
+/// RFC 3986 section 6.2.2.3 calls dot segments "intended only for use within relative references", which resolve
+/// against a hierarchy. A path without a root after a scheme need not be one. Section 5.2.4 would drop the first
+/// segment of `tag:x,2026:a/../b` and give `tag:/b`, which `tag:y,1999:z/../b` would become too. That is a false
+/// positive, which section 6.1 rules out.
+#[inline]
+pub(crate) fn loses_dots(decoded: &str, context: Context) -> bool {
+    (context != Context::Scheme || decoded.starts_with('/')) && has_dot_segments(decoded)
+}
+
+/// Appends `decoded`, a percent-normalised path that [`loses_dots`] in `context`, to `out` without its dot segments.
+/// `out` holds what comes before the path, which is nothing for a relative-path reference.
 ///
 /// Under a scheme or an authority the dot segments go as resolution removes them (RFC 3986 section 5.2.4), so an
-/// identifier without an escaped dot is equivalent to what it resolves to. An escaped one is a dot segment here, where
-/// `decoded` holds it as `.`, and none in resolution. A relative-path reference keeps the `..` segments that climb its
-/// future base, and a path that empties becomes `./`, because `.` names the base's directory while the empty path names
-/// the base itself.
+/// identifier whose path has a root and no escaped dot is equivalent to what it resolves to. An escaped one is a dot
+/// segment here, where `decoded` holds it as `.`, and none in resolution. A relative-path reference keeps the `..`
+/// segments that climb its future base, and a path that empties becomes `./`, because `.` names the base's directory
+/// while the empty path names the base itself.
 pub(crate) fn remove_dots(decoded: &str, context: Context, out: &mut impl Sink) {
     match context {
         Context::Authority | Context::Scheme => remove_for_resolution(decoded, out),
@@ -131,7 +143,7 @@ fn authority(authority: &str, steps: Steps, default: Option<u16>) -> AuthorityPi
 /// building its pieces.
 ///
 /// It holds when every escape is normal, in uppercase hex and of no `unreserved` character, the host has no escape and
-/// is in its normal form, the scheme has no uppercase letter, and the path has no dot segment and needs no guard, and
+/// is in its normal form, the scheme has no uppercase letter, and the path loses no dot segment and needs no guard, and
 /// on the scheme-based rung when the port and the empty path need no change either. Each of these leaves its piece
 /// borrowed, so where it holds, [`Pieces::is_unchanged`] holds too. Where it fails, the pieces decide.
 ///
@@ -160,7 +172,7 @@ pub(crate) fn is_plainly_normal(parsed: Parsed<'_>, steps: Steps, seen: Glance) 
         return !seen.dots || !has_dot_segments(path);
     }
     let context = if layout.has_scheme() { Context::Scheme } else { Context::Bare };
-    guard(context, path).is_empty() && !has_dot_segments(path)
+    guard(context, path).is_empty() && !loses_dots(path, context)
 }
 
 /// Whether the scheme and the host are in their normal form, where the authority is more than a plain host and a port.
@@ -255,7 +267,7 @@ impl<'a> Pieces<'a> {
         let context = Context::of(scheme_text.as_ref(), authority.as_ref());
         let rooted = steps == Steps::Scheme && authority.is_some() && scheme.is_some();
         let path = percent(parsed.path());
-        let dots = has_dot_segments(&path);
+        let dots = loses_dots(&path, context);
         Pieces {
             scheme,
             authority,

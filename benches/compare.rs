@@ -64,10 +64,10 @@ const EQUIVALENT_PAIRS: &[(&str, &str)] = &[
     ("../a/..", "../"),
     ("x/./y", "x/y"),
     ("http://host/b/..//a", "http://host//a"),
-    ("urn:a:b", "urn:./a:b"),
+    ("urn:/a:b", "urn:/./a:b"),
     ("http://UsEr%7e@a/", "http://UsEr~@a/"),
     ("http://a/b/%2E%2E/c", "http://a/c"),
-    ("foo:.", "foo:"),
+    ("foo:/.", "foo:/"),
 ];
 
 /// Whether `IRI_RS_COMPARE_ORDER` asks for 5 before 4.1.1.

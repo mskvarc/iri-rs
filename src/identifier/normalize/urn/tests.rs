@@ -185,10 +185,12 @@ fn urns_that_differ_in_a_component_are_not_equivalent() {
 #[test]
 fn a_urn_text_that_rfc_8141_refuses_takes_the_generic_steps() {
     for (text, expected) in [
-        ("URN:a_b:%7e/./c", "urn:a_b:~/c"),
+        ("URN:a_b:%7e/./c", "urn:a_b:~/./c"),
         ("urn:A%2Db:c", "urn:a-b:c"),
         ("urn:%45x:a%2f", "urn:ex:a%2F"),
-        ("urn:./EX:a", "urn:ex:a"),
+        ("urn:./EX:a", "urn:./EX:a"),
+        ("urn:/./EX:a", "urn:/EX:a"),
+        ("urn:%45x:a/%2E%2E/b", "urn:ex:a/../b"),
         ("urn:EX", "urn:EX"),
     ] {
         for normal in [

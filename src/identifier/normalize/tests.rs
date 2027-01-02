@@ -52,10 +52,10 @@ fn equivalent_pairs() {
         ("../a/..", "../"),
         ("x/./y", "x/y"),
         ("http://host/b/..//a", "http://host//a"),
-        ("urn:a:b", "urn:./a:b"),
+        ("urn:/a:b", "urn:/./a:b"),
         ("http://UsEr%7e@a/", "http://UsEr~@a/"),
         ("http://a/b/%2E%2E/c", "http://a/c"),
-        ("foo:.", "foo:"),
+        ("foo:/.", "foo:/"),
         // Authorities of different lengths that an escape or an IPv6 literal makes equivalent.
         ("http://%61/", "http://a/"),
         ("http://%61:8@h/", "http://a:8@H/"),
@@ -77,6 +77,9 @@ fn equivalent_pairs() {
         ("http://user@a/", "http://USER@a/"),
         (".?q", "?q"),
         ("foo:a/../../b", "foo:../b"),
+        ("foo:a/../../b", "foo:/b"),
+        ("foo:.", "foo:"),
+        ("urn:a:b", "urn:./a:b"),
         ("http://a:80/", "http://a/"),
         ("/foo/bar", "/foo/bar/"),
         ("http://a/A", "http://a/a"),
@@ -127,7 +130,7 @@ fn syntax_based_equivalents_are_equivalent_but_not_equal() {
         ("HTTP://A/b", "http://a/b"),
         ("http://a/%7e", "http://a/~"),
         ("http://a/%2f", "http://a/%2F"),
-        ("foo:a/../../b", "foo:/b"),
+        ("foo:/a/../../b", "foo:/b"),
         ("a/../../b", "../b"),
     ] {
         for (x, y) in [(a, b), (b, a)] {
@@ -201,18 +204,85 @@ fn normalized_removes_dot_segments_by_context() {
         (".?q", "./?q"),
     ]);
     normalizes(&[
-        ("foo:a/../../b", "foo:/b"),
-        ("foo:../b", "foo:b"),
-        ("foo:a/..", "foo:/"),
-        ("foo:.", "foo:"),
-        ("foo:a/../..", "foo:/"),
-        ("foo:a/..//b", "foo:/.//b"),
+        ("foo:/a/../../b", "foo:/b"),
+        ("foo:/../b", "foo:/b"),
+        ("foo:/a/..", "foo:/"),
+        ("foo:/.", "foo:/"),
+        ("foo:/a/../..", "foo:/"),
+        ("foo:/a/..//b", "foo:/.//b"),
         ("http://a/../g", "http://a/g"),
         ("http://a/b/../../../g", "http://a/g"),
         ("//h/../g", "//h/g"),
         ("a/../../b", "../b"),
     ]);
     normalizes(&[("http:/.//a", "http:/.//a"), ("./a:b", "./a:b"), ("x/../a:b", "./a:b")]);
+}
+
+/// A path without a root after a scheme and no authority keeps its dot segments, on both rungs and in every call that
+/// gives a normal form. RFC 3986 section 6.1 rules out a false positive, such as one form for the first two.
+#[test]
+fn normalized_keeps_the_dot_segments_of_a_path_without_a_root() {
+    for (text, expected) in [
+        ("tag:x,2026:a/../b", "tag:x,2026:a/../b"),
+        ("tag:y,1999:z/../b", "tag:y,1999:z/../b"),
+        ("did:a:b/../c", "did:a:b/../c"),
+        ("mailto:a/../b", "mailto:a/../b"),
+        ("foo:a/./b", "foo:a/./b"),
+        ("foo:a/../b", "foo:a/../b"),
+        ("foo:a/../../b", "foo:a/../../b"),
+        ("foo:../b", "foo:../b"),
+        ("foo:a/..", "foo:a/.."),
+        ("foo:.", "foo:."),
+        ("foo:..?q#f", "foo:..?q#f"),
+        ("foo:a/../..", "foo:a/../.."),
+        ("foo:a/..//b", "foo:a/..//b"),
+        // The other steps still apply, and an escaped dot is a dot.
+        ("foo:a/%2E%2E/b", "foo:a/../b"),
+        ("foo:%2e", "foo:."),
+        ("FOO:A/%7e/../%2f?%7e", "foo:A/~/../%2F?~"),
+        // `%2F` is no `/`, so it makes no root.
+        ("foo:%2Fa/../b", "foo:%2Fa/../b"),
+        // A path with a root loses them, with an authority and without one.
+        ("foo:/a/../b", "foo:/b"),
+        ("foo:/a/%2E%2E/b", "foo:/b"),
+        ("foo://h/a/../b", "foo://h/b"),
+    ] {
+        normalizes(&[(text, expected)]);
+        let parse = Identifier::<&str, Unicode, Full>::parse;
+        let (source, normal) = (parse(text).unwrap(), parse(expected).unwrap());
+        assert_eq!(source.normalized_for_scheme().as_str(), expected, "{text:?} by its scheme");
+        assert_eq!(source.into_normalized_cow().as_str(), expected, "{text:?} over the text");
+        assert_eq!(
+            source.into_normalized_for_scheme_cow().as_str(),
+            expected,
+            "{text:?} over the text, by its scheme"
+        );
+        assert_eq!(source.into_owned().into_normalized().as_str(), expected, "{text:?} over its buffer");
+        assert_eq!(
+            source.into_owned().into_normalized_for_scheme().as_str(),
+            expected,
+            "{text:?} over its buffer, by its scheme"
+        );
+        assert!(source.equivalent(&normal) && normal.equivalent(&source), "{text:?} and {expected:?}");
+        for again in [normal.into_normalized_cow().into_inner(), normal.into_normalized_for_scheme_cow().into_inner()] {
+            assert!(
+                matches!(again.into_inner(), Cow::Borrowed(lent) if ptr::eq(lent, expected)),
+                "{expected:?} is normal"
+            );
+        }
+    }
+    for (a, b) in [
+        ("tag:x,2026:a/../b", "tag:y,1999:z/../b"),
+        ("tag:x,2026:a/../b", "tag:/b"),
+        ("foo:a/./b", "foo:a/b"),
+        ("foo:a/../b", "foo:b"),
+        ("foo:a/../b", "foo:/b"),
+        ("foo:a/%2E%2E/b", "foo:/a/%2E%2E/b"),
+    ] {
+        let (a, b) = (reference(a), reference(b));
+        assert!(!a.equivalent(&b) && !b.equivalent(&a), "{a} and {b}");
+        assert_ne!(a.normalized(), b.normalized());
+    }
 }
 
 /// A relative reference whose path starts with an empty segment resolves to another identifier than the one without it,
@@ -385,8 +455,28 @@ proptest::proptest! {
         let again = normal.as_inner().resolve_against(&base);
         proptest::prop_assert_eq!(again.as_str(), normal.as_str());
     }
+
+    /// Nothing but the escapes changes in a path without a root after a scheme.
+    #[test]
+    fn a_path_without_a_root_changes_in_its_escapes_alone(
+        first in select(&["a", "b", ".", "..", "%2E", "%2e%2E", "a:b"][..]),
+        segments in collection::vec(select(&["", "a", "b", ".", "..", "%2E", "%2e%2E", "a:b"][..]), 0..=5),
+    ) {
+        let text = ["foo:", first].into_iter().chain(segments.into_iter().flat_map(|segment| ["/", segment])).collect::<String>();
+        let expected = text.replace("%2E", ".").replace("%2e", ".");
+        let parse = Identifier::<&str, Unicode, Full>::parse;
+        let (iri, normal) = (parse(&text).unwrap(), parse(&expected).unwrap());
+        proptest::prop_assert!(iri.equivalent(&normal), "{} and {}", iri, normal);
+        for form in [iri.normalized().into_inner(), iri.normalized_for_scheme().into_inner()] {
+            proptest::prop_assert_eq!(form.as_str(), expected.as_str(), "{}", iri);
+        }
+        proptest::prop_assert!(matches!(normal.normalized().into_inner().into_inner(), Cow::Borrowed(_)), "{}", normal);
+    }
 }
 
+/// A reference and its normal form resolve to equivalent identifiers. An escaped dot is the exception where the result
+/// has a path without a root: the normal form of the reference takes it for a dot segment, which resolution then
+/// removes, and the result of the reference as written keeps it.
 #[test]
 fn normalizing_a_reference_keeps_its_resolution() {
     let references = [
@@ -422,7 +512,8 @@ fn normalizing_a_reference_keeps_its_resolution() {
         for text in references {
             let original = reference(text).resolve_against(&base);
             let normal = reference(text).normalized().as_inner().resolve_against(&base);
-            assert!(original.equivalent(&normal), "{text:?} against {base}: {original} and {normal}");
+            let kept = base == "foo:a/b" && text.contains("%2E");
+            assert_eq!(original.equivalent(&normal), !kept, "{text:?} against {base}: {original} and {normal}");
         }
     }
 }
@@ -487,7 +578,7 @@ fn normalized_borrows_an_already_normal_identifier() {
         matches!(Identifier::<&str, Unicode, Full>::parse("HTTP://a/b").unwrap().normalized().into_inner().into_inner(), Cow::Owned(owned) if owned == "http://a/b")
     );
     assert!(matches!(normal.normalized_for_scheme().into_inner().into_inner(), Cow::Borrowed(_)));
-    for text in ["../a", "./", "./a:b", ".//a", "http:/.//a"] {
+    for text in ["../a", "./", "./a:b", ".//a", "http:/.//a", "foo:a/../b", "foo:."] {
         assert!(matches!(reference(text).normalized().into_inner().into_inner(), Cow::Borrowed(_)), "{text:?}");
     }
     assert!(
@@ -635,6 +726,9 @@ fn the_plain_test_holds_for_plain_identifiers() {
         ("http://u%2f@a/", false, false),
         ("http://a/./b", false, false),
         ("a:b/c", true, true),
+        ("a:b/../c", true, true),
+        ("a:b/%2E%2E/c", false, false),
+        ("a:/b/../c", false, false),
         ("a/b", true, true),
         ("//h", true, true),
     ] {
@@ -651,7 +745,9 @@ proptest::proptest! {
     /// every place, inside of an escape too.
     #[test]
     fn equivalence_is_equality_of_the_normal_forms(
-        heads in array::uniform2(select(&["http://a", "HTTP://A", "http://b", "http://u@a", "http://%61", "http:", "HTTP:", "", "//a", "//A:80"][..])),
+        heads in array::uniform2(select(
+            &["http://a", "HTTP://A", "http://b", "http://u@a", "http://%61", "http:", "HTTP:", "http:a", "HTTP:a", "", "//a", "//A:80"][..]
+        )),
         spellings in collection::vec((0..9_usize, 0..3_usize, 0..3_usize), 0..=12),
         tails in array::uniform2(select(&["", "", "?", "?q", "?%71", "#f", "?/../a", "a"][..])),
     ) {

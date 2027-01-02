@@ -90,12 +90,15 @@ Some parts would be read as something else in their new place. `compose` and the
 | `http://a/%7e%2f` | `http://a/~%2F` ([§&nbsp;6.2.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.2)) |
 | `http://a/b/../c` | `http://a/c` ([§&nbsp;6.2.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.3)) |
 | `/b/%2E%2E/c` | `/c`, because the escapes are decoded first |
+| `foo:/a/../b` | `foo:/b` ([§&nbsp;6.2.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.3)) |
+| `tag:x,2026:a/../b` | No change, because `tag:y,1999:z/../b` would also become `tag:/b` ([§&nbsp;6.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.1)) |
 | `http://[0:0::1]/` | `http://[::1]/` ([RFC&nbsp;5952](https://www.rfc-editor.org/rfc/rfc5952#section-4)) |
 | `http://a/%C3%A9` | No change, because only `unreserved` characters are decoded ([RFC&nbsp;3987, §&nbsp;5.3.2.3](https://www.rfc-editor.org/rfc/rfc3987#section-5.3.2.3)) |
 | `http://É.org/` | No change, because the rule on upper case is only for ASCII ([RFC&nbsp;3987, §&nbsp;5.3.2.1](https://www.rfc-editor.org/rfc/rfc3987#section-5.3.2.1)) |
 | `a/../../b` | `../b`, because the rest depends on the base |
 | `a/..` | `./`, because an empty reference would mean the page itself |
 
+- Section 6.2.2.3 removes `.` and `..` from every path. `iri-rs` keeps them if there is a scheme but no host, and the path doesn't start with `/`. The first part of such a path is often not a directory, and without it two different names could become the same. Resolving still removes them, so `foo:a/../b` resolves to `foo:/b`.
 - The order of the parameters in a query stays, and so does an empty query or fragment, as in `http://a/?` ([§&nbsp;6.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.3)).
 - RFC 3987 treats `é` and `%C3%A9` as the same, and suggests comparing the URIs for that ([§&nbsp;5.3.2.3](https://www.rfc-editor.org/rfc/rfc3987#section-5.3.2.3)). Call `equivalent()` on the results of `to_uri()`.
 

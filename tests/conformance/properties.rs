@@ -140,8 +140,9 @@ pub fn relativization(base: &str, target: &str) -> Result<(), Mismatch> {
 }
 
 /// Where both versions accept `input` as a production, `normalized()` and `normalized_for_scheme()` are equal as
-/// strings. A URN, an IPv6 literal that 5.0 rewrites and an empty first segment that 5.0 keeps leave out both forms,
-/// and the scheme-based steps that 5.0 changes leave out `normalized_for_scheme()`.
+/// strings. A URN, an IPv6 literal that 5.0 rewrites, an empty first segment that 5.0 keeps and the dot segments that
+/// a path without a root keeps leave out both forms, and the scheme-based steps that 5.0 changes leave out
+/// `normalized_for_scheme()`.
 ///
 /// # Errors
 ///
@@ -154,7 +155,7 @@ pub fn normal_forms(input: &str) -> Result<(), Mismatch> {
         let Some(components) = v4::components(production, input) else {
             continue;
         };
-        if changes::ipv6_form_changed(&components) || changes::empty_first_segment_kept(&components) || changes::is_urn(production, input) {
+        if changes::is_urn(production, input) || changes::normal_form_changed(&components) {
             continue;
         }
         let old = v4::normalized(production, input, Rung::Syntax);
@@ -171,7 +172,8 @@ pub fn normal_forms(input: &str) -> Result<(), Mismatch> {
 }
 
 /// Where both versions accept `first` and `second` as a production, `equivalent()` agrees. A pair with a URN, with an
-/// IPv6 literal that 5.0 rewrites or with an empty first segment that 5.0 keeps is left out.
+/// IPv6 literal that 5.0 rewrites, with an empty first segment that 5.0 keeps or with the dot segments that a path
+/// without a root keeps is left out.
 ///
 /// # Errors
 ///
@@ -181,10 +183,7 @@ pub fn equivalence(first: &str, second: &str) -> Result<(), Mismatch> {
         if !both_accept(production, first) || !both_accept(production, second) {
             continue;
         }
-        let rewritten = |input: &str| {
-            changes::is_urn(production, input)
-                || v4::components(production, input).is_some_and(|c| changes::ipv6_form_changed(&c) || changes::empty_first_segment_kept(&c))
-        };
+        let rewritten = |input: &str| changes::is_urn(production, input) || v4::components(production, input).is_some_and(|c| changes::normal_form_changed(&c));
         if rewritten(first) || rewritten(second) {
             continue;
         }

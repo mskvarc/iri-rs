@@ -11,12 +11,12 @@ use crate::{
     form::Form,
     identifier::{
         Identifier,
-        dot_segments::{Stack, has_dot_segments},
+        dot_segments::Stack,
         guard::Context,
         normalize::{
             host::same_host,
             percent::{percent, same_percent},
-            pieces::remove_dots,
+            pieces::{loses_dots, remove_dots},
             urn,
         },
     },
@@ -71,11 +71,11 @@ fn same_authority(a: &str, b: &str) -> bool {
     a_port == b_port && same_host(a_host, b_host) && both(a_user_info, b_user_info, same_percent)
 }
 
-/// Calls `with` with the normal form of `path` in `context`. A path with dot segments loses them on the stack, and in a
-/// `String` only where it is longer than the stack.
+/// Calls `with` with the normal form of `path` in `context`. Where the path [`loses_dots`], they are removed on the
+/// stack, and in a `String` only where the path is longer than the stack.
 fn with_normal_path<R>(path: &str, context: Context, with: impl FnOnce(&[u8]) -> R) -> R {
     let decoded = percent(path);
-    if !has_dot_segments(&decoded) {
+    if !loses_dots(&decoded, context) {
         return with(decoded.as_bytes());
     }
     let mut stack = Stack::new();
