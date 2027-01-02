@@ -127,4 +127,12 @@ jobs:
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --all-features --lib --test conformance --test http --test literal --test public_api --test serde --test url --test vectors --locked
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
+        with:
+          tool: cargo-nextest
+      # Under QEMU the tests of one process run one after the other, because the toolchain action sets RUST_TEST_THREADS
+      # to 1. nextest gives each test a process, and so uses every core. Emulated code is slow, so it is optimised a
+      # little, with the debug assertions and the overflow checks of the test profile still on.
+      - run: cargo nextest run --all-features --lib --test conformance --test http --test literal --test public_api --test serde --test url --test vectors --locked --no-fail-fast
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: 1

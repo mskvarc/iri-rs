@@ -4,11 +4,11 @@ use crate::search::{self, before, contains, find, rfind, same};
 #[cfg(feature = "alloc")]
 use crate::search::{common_prefix, common_prefix_watching, count_beyond_ascii, count_slashes, is_ascii};
 
-/// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each set of up to two positions, and
-/// bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20, with at most one
-/// needle.
-fn texts() -> Vec<Vec<u8>> {
-    let (longest, pairs) = if cfg!(miri) { (20, false) } else { (80, true) };
+/// Texts of every length from 0 to 80: `a` throughout, with the needle `.` at each position, and with `pairs` at each
+/// two of them too, and bytes close to the needle in value, with and without one. Under Miri the lengths go up to 20,
+/// with at most one needle.
+fn texts(pairs: bool) -> Vec<Vec<u8>> {
+    let (longest, pairs) = if cfg!(miri) { (20, false) } else { (80, pairs) };
     let mut texts = Vec::new();
     for len in 0..=longest {
         texts.push(std::vec![b'a'; len]);
@@ -35,7 +35,7 @@ fn texts() -> Vec<Vec<u8>> {
 
 #[test]
 fn searches_agree_with_iterators() {
-    for text in texts() {
+    for text in texts(true) {
         assert_eq!(find(&text, b'.'), text.iter().position(|&byte| byte == b'.'), "{text:?}");
         assert_eq!(rfind(&text, b'.'), text.iter().rposition(|&byte| byte == b'.'), "{text:?}");
         assert_eq!(contains(&text, b'.'), text.contains(&b'.'), "{text:?}");
@@ -64,7 +64,7 @@ fn same_agrees_with_equality() {
 
 #[test]
 fn holds_agrees_with_contains() {
-    for text in texts() {
+    for text in texts(true) {
         assert_eq!(
             search::holds(&text, *b"./a"),
             [text.contains(&b'.'), text.contains(&b'/'), text.contains(&b'a')],
@@ -76,7 +76,8 @@ fn holds_agrees_with_contains() {
 #[cfg(feature = "alloc")]
 #[test]
 fn common_prefix_agrees_with_iterators() {
-    for text in texts() {
+    // Only whether two bytes are equal counts here, so a second needle adds no case.
+    for text in texts(false) {
         for len in [text.len(), text.len().saturating_sub(3), text.len() + 2] {
             let mut other: Vec<u8> = text.iter().copied().take(len).collect();
             other.resize(len, b'a');
