@@ -23,6 +23,10 @@ If you store normal forms of such identifiers, make them again.
 - **normalize:** keep an escaped `~` in DIDs
 - **normalize:** keep dot segments in rootless paths
 
+#### 👷 CI
+
+- bump taiki-e/install-action from 2.91.9 to 2.91.12
+
 #### 🧹 Chores
 
 - update dependencies
