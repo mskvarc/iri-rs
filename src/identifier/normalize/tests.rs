@@ -285,13 +285,15 @@ fn normalized_keeps_the_dot_segments_of_a_path_without_a_root() {
     }
 }
 
-/// The DID that a `did` identifier starts with, up to the first `/` of its path, keeps the escape of `~`, which the
-/// grammar of DID Core section 3.1 does not allow. It does on both rungs and in every call that gives a normal form.
+/// The DID that a `did` identifier starts with, up to the first `/` of its path, has every `~` escaped, because the
+/// grammar of DID Core section 3.1 has none. It has on both rungs and in every call that gives a normal form.
 #[test]
-fn normalized_keeps_the_escaped_tilde_of_a_did() {
+fn normalized_escapes_the_tilde_of_a_did() {
     for (text, expected) in [
         ("did:web:example.com:%7Ealice", "did:web:example.com:%7Ealice"),
         ("did:web:example.com:%7ealice", "did:web:example.com:%7Ealice"),
+        ("did:web:example.com:~alice", "did:web:example.com:%7Ealice"),
+        ("DID:web:example.com:~alice", "did:web:example.com:%7Ealice"),
         ("DID:web:example.com:%7Ealice", "did:web:example.com:%7Ealice"),
         ("did:ex:%7E", "did:ex:%7E"),
         ("did:ex:%7E%7e%7E", "did:ex:%7E%7E%7E"),
@@ -300,25 +302,34 @@ fn normalized_keeps_the_escaped_tilde_of_a_did() {
         ("did:web:example.com%3a3000:user", "did:web:example.com%3A3000:user"),
         ("did:ex:%257E", "did:ex:%257E"),
         ("did:ex:\u{e9}%7e%c3%a9", "did:ex:\u{e9}%7E%C3%A9"),
-        // A `~` that is written is no part of a DID, and stays as it is.
-        ("did:ex:~", "did:ex:~"),
+        ("did:ex:~", "did:ex:%7E"),
+        ("did:ex:~~%7e~", "did:ex:%7E%7E%7E%7E"),
+        ("did:ex:%25~%2f", "did:ex:%25%7E%2F"),
+        ("did:ex:\u{e9}~", "did:ex:\u{e9}%7E"),
         // The path, the query and the fragment of a DID URL follow RFC 3986, which allows a `~`.
         ("did:ex:a/%7e", "did:ex:a/~"),
+        ("did:ex:a/~", "did:ex:a/~"),
+        ("did:ex:a?~#~", "did:ex:a?~#~"),
+        ("did:ex:~/~?~#~", "did:ex:%7E/~?~#~"),
         ("did:ex:%7e/%7e/%2f", "did:ex:%7E/~/%2F"),
         ("did:ex:%7E/a", "did:ex:%7E/a"),
         ("did:ex:%7E/%7E", "did:ex:%7E/~"),
         ("did:ex:%7e?%7e#%7e", "did:ex:%7E?~#~"),
         ("did:ex:%7E?q#f", "did:ex:%7E?q#f"),
         ("did:ex:a/../%7e", "did:ex:a/../~"),
+        ("did:ex:~/../%7e", "did:ex:%7E/../~"),
         // `%2F` is no `/`, so the DID goes on.
         ("did:ex:a%2f%7e", "did:ex:a%2F%7E"),
         // With an authority or a root there is no DID, and neither is there under another scheme.
         ("did:/%7e", "did:/~"),
+        ("did:/~", "did:/~"),
         ("did://h/%7e", "did://h/~"),
+        ("did://~/~", "did://~/~"),
         ("did://%7e/", "did://~/"),
         ("dids:ex:%7e", "dids:ex:~"),
         ("di:ex:%7e", "di:ex:~"),
         ("tag:ex:%7e", "tag:ex:~"),
+        ("tag:ex:~", "tag:ex:~"),
         ("./did:ex:%7e", "./did:ex:~"),
     ] {
         normalizes(&[(text, expected)]);
@@ -343,11 +354,14 @@ fn normalized_keeps_the_escaped_tilde_of_a_did() {
     for (a, b, equal) in [
         ("did:ex:%7E", "did:ex:%7e", true),
         ("did:ex:%7E", "DID:ex:%7e", true),
-        ("did:ex:%7E", "did:ex:~", false),
-        ("did:ex:a%7Eb", "DID:ex:a~b", false),
-        ("did:ex:%7E~", "did:ex:~%7E", false),
+        ("did:ex:%7E", "did:ex:~", true),
+        ("did:ex:a%7Eb", "DID:ex:a~b", true),
+        ("did:ex:%7E~", "did:ex:~%7E", true),
+        ("did:ex:~", "did:ex:%257E", false),
         ("did:ex:%7E/~", "did:ex:%7e/%7e", true),
-        ("did:ex:~/~", "did:ex:%7e/%7e", false),
+        ("did:ex:~/~", "did:ex:%7e/%7e", true),
+        ("did:ex:~/../~", "did:ex:%7e/../%7e", true),
+        ("did:ex:~/../~", "did:ex:%7e/~", false),
         ("did:ex:%7E?~#~", "did:ex:%7e?%7e#%7E", true),
         ("did:ex:%7E", "did:ex:%7E/", false),
         ("did:/~", "did:/%7E", true),
@@ -905,7 +919,13 @@ fn the_plain_test_holds_for_plain_identifiers() {
         ("a:b/%2E%2E/c", false, false),
         ("a:/b/../c", false, false),
         ("did:ex:a", true, true),
-        ("did:ex:~", true, true),
+        ("did:ex:~", false, false),
+        ("did:ex:~/a", false, false),
+        ("did:ex:a/~", true, true),
+        ("did:ex:a?~", true, true),
+        ("did:/~", true, true),
+        ("did://h/~", true, true),
+        ("tag:ex:~", true, true),
         ("did:ex:a%2F", true, true),
         ("file:///a", true, true),
         ("file:/a", true, false),

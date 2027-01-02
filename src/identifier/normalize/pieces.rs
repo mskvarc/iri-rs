@@ -17,7 +17,7 @@ use crate::{
             Steps,
             glance::{Glance, Head, has_normal_escapes},
             host::{has_uppercase, host, is_normal_host},
-            percent::{percent, percent_path},
+            percent::{escapes_a_tilde, percent, percent_path},
         },
     },
     layout::{Layout, Parsed},
@@ -178,10 +178,10 @@ fn authority(authority: &str, steps: Steps, default: Option<u16>) -> AuthorityPi
 /// building its pieces.
 ///
 /// It holds when every escape is normal, in uppercase hex and of no `unreserved` character, the host has no escape and
-/// is in its normal form, the scheme has no uppercase letter, and the path loses no dot segment and needs no guard, and
-/// on the scheme-based rung when the port, the empty path and the authority of a local file need no change either. Each
-/// of these leaves its piece borrowed, so where it holds, [`Pieces::is_unchanged`] holds too. Where it fails, the pieces
-/// decide.
+/// is in its normal form, the scheme has no uppercase letter, a DID has no `~`, and the path loses no dot segment and
+/// needs no guard, and on the scheme-based rung when the port, the empty path and the authority of a local file need no
+/// change either. Each of these leaves its piece borrowed, so where it holds, [`Pieces::is_unchanged`] holds too. Where
+/// it fails, the pieces decide.
 ///
 /// The [`glance`](crate::identifier::normalize::glance::glance) at the text settles most of it for most texts, and only
 /// what it leaves open is looked at again.
@@ -214,7 +214,7 @@ pub(crate) fn is_plainly_normal(parsed: Parsed<'_>, steps: Steps, seen: Glance) 
         return false;
     }
     let context = if layout.has_scheme() { Context::Scheme } else { Context::Bare };
-    guard(context, path).is_empty() && !loses_dots(path, context)
+    guard(context, path).is_empty() && !loses_dots(path, context) && !escapes_a_tilde(parsed)
 }
 
 /// Whether the scheme and the host are in their normal form, where the authority is more than a plain host and a port.

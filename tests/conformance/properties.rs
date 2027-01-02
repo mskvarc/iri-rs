@@ -141,7 +141,7 @@ pub fn relativization(base: &str, target: &str) -> Result<(), Mismatch> {
 
 /// Where both versions accept `input` as a production, `normalized()` and `normalized_for_scheme()` are equal as
 /// strings. A URN, an IPv6 literal that 5.0 rewrites, an empty first segment that 5.0 keeps, the dot segments that a path
-/// without a root keeps and the escaped `~` that a DID keeps leave out both forms, and the scheme-based steps that 5.0
+/// without a root keeps and the `~` that a DID has escaped leave out both forms, and the scheme-based steps that 5.0
 /// changes leave out `normalized_for_scheme()`.
 ///
 /// # Errors
@@ -155,7 +155,7 @@ pub fn normal_forms(input: &str) -> Result<(), Mismatch> {
         let Some(components) = v4::components(production, input) else {
             continue;
         };
-        if changes::is_urn(production, input) || changes::normal_form_changed(&components) {
+        if changes::is_urn(production, input) || changes::normal_form_changed(&components) || changes::did_tilde_escaped(&components) {
             continue;
         }
         let old = v4::normalized(production, input, Rung::Syntax);
@@ -172,8 +172,8 @@ pub fn normal_forms(input: &str) -> Result<(), Mismatch> {
 }
 
 /// Where both versions accept `first` and `second` as a production, `equivalent()` agrees. A pair with a URN, with an
-/// IPv6 literal that 5.0 rewrites, with an empty first segment that 5.0 keeps, with the dot segments that a path without
-/// a root keeps or with the escaped `~` that a DID keeps is left out.
+/// IPv6 literal that 5.0 rewrites, with an empty first segment that 5.0 keeps or with the dot segments that a path
+/// without a root keeps is left out.
 ///
 /// # Errors
 ///
