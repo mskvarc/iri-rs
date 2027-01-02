@@ -26,6 +26,7 @@ If you store normal forms of such identifiers, make them again.
 
 #### 👷 CI
 
+- **tests:** speed up the s390x tests
 - bump taiki-e/install-action from 2.91.9 to 2.91.12
 
 #### 🧹 Chores
