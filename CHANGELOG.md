@@ -1,5 +1,32 @@
 # Changelog
 
+## [5.3.0](https://github.com/mskvarc/iri-rs/compare/v5.2.0...v5.3.0) - 2027-01-02
+
+### Highlights
+
+`iri-rs` already follows the rules of `http`, `https`, `ws`, `wss`, `ftp` and `urn`. This release adds rules for more schemes.
+
+- **`file`:** `file:/a`, `file:///a` and `file://localhost/a` all name the same local file (RFC 8089). `normalized_for_scheme()` gives each of them as `file:///a`, the form that RFC 3986 asks for.
+- **`did`:** a valid DID stays valid. The W3C grammar for DIDs has no `~`, so `did:web:example.com:%7Ealice` keeps its `%7E`.
+- **`tag`, `mailto` and other schemes without a host:** if the path doesn't start with `/`, it is a name and not a directory, so `.` and `..` stay in it. `tag:x,2026:a/../b` and `tag:y,1999:z/../b` are two different tags, and no longer both become `tag:/b`.
+
+If you store normal forms of such identifiers, make them again.
+
+### Changes
+
+#### 🚀 Features
+
+- **normalize:** write local files as `file:///`
+
+#### 🐛 Bug Fixes
+
+- **normalize:** keep an escaped `~` in DIDs
+- **normalize:** keep dot segments in rootless paths
+
+#### 🧹 Chores
+
+- update dependencies
+
 ## [5.2.0](https://github.com/mskvarc/iri-rs/compare/v5.1.0...v5.2.0) - 2026-12-29
 
 ### Changes
