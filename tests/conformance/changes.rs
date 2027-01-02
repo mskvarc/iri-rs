@@ -16,6 +16,9 @@
 //! - [`rootless_dots_kept`]: `normalized()`, `normalized_for_scheme()` and `equivalent()` keep the dot segments of a
 //!   path that follows a scheme and no authority and does not start with `/`. 4.1.1 removed them, so
 //!   `tag:x,2026:a/../b` and `tag:y,1999:z/../b` both became `tag:/b`.
+//! - [`did_tilde_kept`]: `normalized()`, `normalized_for_scheme()` and `equivalent()` keep the `%7E` of a DID, whose
+//!   grammar has no `~`. 4.1.1 decoded it, so `did:web:example.com:%7Ealice` became `did:web:example.com:~alice`, which is
+//!   no DID.
 //! - [`idna_host_emptied`]: `to_uri_with_idna_host()` keeps a host that UTS 46 `ToASCII` empties, such as one soft
 //!   hyphen, percent-encoded. 4.1.1 wrote it empty, so `https://\u{ad}/a/b` became `https:///a/b`.
 //! - [`idna_host_broken`]: `to_uri_with_idna_host()` keeps a host that `ToASCII` writes with a character no host may
@@ -163,11 +166,20 @@ pub fn rootless_dots_kept(components: &Components) -> bool {
             .any(|segment| matches!(segment, "." | ".."))
 }
 
-/// Whether [`ipv6_form_changed`], [`empty_first_segment_kept`] or [`rootless_dots_kept`] holds. Each changes both normal
-/// forms and `equivalent()`.
+/// Whether the normal forms and `equivalent()` of an identifier with `components` keep an escaped `~` that 4.1.1 decoded.
+/// They do when the scheme is `did`, there is no authority, and the path holds the escape before its first `/`.
+#[must_use]
+pub fn did_tilde_kept(components: &Components) -> bool {
+    components.scheme.as_deref().is_some_and(|scheme| scheme.eq_ignore_ascii_case("did"))
+        && components.authority.is_none()
+        && components.path.split('/').next().is_some_and(|did| did.contains("%7E") || did.contains("%7e"))
+}
+
+/// Whether [`ipv6_form_changed`], [`empty_first_segment_kept`], [`rootless_dots_kept`] or [`did_tilde_kept`] holds. Each
+/// changes both normal forms and `equivalent()`.
 #[must_use]
 pub fn normal_form_changed(components: &Components) -> bool {
-    ipv6_form_changed(components) || empty_first_segment_kept(components) || rootless_dots_kept(components)
+    ipv6_form_changed(components) || empty_first_segment_kept(components) || rootless_dots_kept(components) || did_tilde_kept(components)
 }
 
 /// Whether 4.1.1's `to_uri_with_idna_host()` gave `mapped`, a text that 4.1.1 itself does not accept as a URI

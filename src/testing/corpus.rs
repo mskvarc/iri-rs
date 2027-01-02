@@ -59,6 +59,11 @@ pub(crate) const CORPUS: &[&str] = &[
     "file://localhost/a",
     "file:/.//a",
     "file:a",
+    "did:a:%7Eb",
+    "did:a:%7eb",
+    "DID:a:~b",
+    "did:a:b/%7E",
+    "did:a:b/~",
     "http://a/?Q=%7e",
     "http://a/?Q=~",
     "http://a/?q=~",
@@ -125,7 +130,7 @@ pub(crate) const RELATIVE_INPUTS: &[&str] = &[
 ];
 
 /// The schemes, one with a NID, so that the path may make a URN, and `""` for none.
-pub(crate) const SCHEMES: &[&str] = &["http:", "HTTP:", "foo:", "file:", "urn:", "urn:ex:", "s:", ""];
+pub(crate) const SCHEMES: &[&str] = &["http:", "HTTP:", "foo:", "file:", "did:ex:", "urn:", "urn:ex:", "s:", ""];
 /// The authorities, `""` for none.
 pub(crate) const AUTHORITIES: &[&str] = &[
     "",

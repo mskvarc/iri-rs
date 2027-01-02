@@ -4,6 +4,8 @@
 "file:///"
 "file:/"
 "//localhost"
+"did:"
+"did:web:"
 "urn:"
 "URN:"
 "urn:example:"

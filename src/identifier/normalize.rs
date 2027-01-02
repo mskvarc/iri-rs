@@ -19,6 +19,9 @@
 //! URN-equivalence of RFC 8141, which ignores the three, is the `equivalent()` of urn-rs, which `urn()` of the feature
 //! `urn2` gives access to.
 //!
+//! A DID keeps the escape `%7E` on both rungs, because its grammar has no `~`. RFC 3986 would decode it, and give a text
+//! that is no DID.
+//!
 //! The scheme-based rung also applies the rules that a URN namespace adds, as RFC 8141 section 3.1 lets it. urn-rs
 //! knows those of one namespace, `uuid`, whose UUIDs compare without regard to case, so this rung writes them in
 //! lowercase.
@@ -80,7 +83,7 @@ pub trait Rung: sealed::Sealed + 'static {}
 /// address in its RFC 5952 form. The case of the user info, path, query and fragment is kept.
 ///
 /// A path that follows a scheme and no authority and does not start with `/` keeps its dot segments, so
-/// `tag:x,2026:a/../b` is its own normal form.
+/// `tag:x,2026:a/../b` is its own normal form. A DID keeps the escape `%7E`, because its grammar has no `~`.
 ///
 /// Characters beyond ASCII stay as written: it applies neither the Unicode normalisation (NFC) of RFC 3987 section
 /// 5.3.2.2 nor a case mapping to them.
@@ -338,6 +341,10 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// false positive, which section 6.1 rules out. Resolution removes them as section 5.2 says, so `foo:a/../b` is its
     /// own normal form and resolves to `foo:/b`.
     ///
+    /// The escape of `~` stays in a DID, which is the path of a `did` identifier up to its first `/`. The grammar of
+    /// [DID Core section 3.1](https://www.w3.org/TR/did-core/#did-syntax) has no `~`, so `did:web:example.com:%7Ea` is a
+    /// DID, and `did:web:example.com:~a` is none. The two are not equivalent here. The rest of a DID URL follows RFC 3986.
+    ///
     /// On an IRI characters beyond ASCII stay as written, with no Unicode normalisation and no case mapping, which RFC
     /// 3987 sections 5.3.2.1 and 5.3.2.2 describe. An escape of one stays escaped: section 5.3.2.3 aligns the two only
     /// for local comparison, through the normal forms of [`to_uri`](Identifier::to_uri).
@@ -358,6 +365,8 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     /// assert_eq!(urn.normalized().as_str(), "urn:example:a/./b%7E");
     /// let tag = Iri::parse("tag:x,2026:a/%2E%2E/b").unwrap();
     /// assert_eq!(tag.normalized().as_str(), "tag:x,2026:a/../b");
+    /// let did = Iri::parse("did:web:example.com:%7ealice/%7e").unwrap();
+    /// assert_eq!(did.normalized().as_str(), "did:web:example.com:%7Ealice/~");
     /// ```
     ///
     /// # Panics

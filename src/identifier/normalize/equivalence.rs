@@ -15,7 +15,7 @@ use crate::{
         guard::Context,
         normalize::{
             host::same_host,
-            percent::{percent, same_percent},
+            percent::{has_did, percent_path, same_percent},
             pieces::{loses_dots, remove_dots},
             urn,
         },
@@ -71,10 +71,11 @@ fn same_authority(a: &str, b: &str) -> bool {
     a_port == b_port && same_host(a_host, b_host) && both(a_user_info, b_user_info, same_percent)
 }
 
-/// Calls `with` with the normal form of `path` in `context`. Where the path [`loses_dots`], they are removed on the
+/// Calls `with` with the normal form of the path of `parsed`. Where the path [`loses_dots`], they are removed on the
 /// stack, and in a `String` only where the path is longer than the stack.
-fn with_normal_path<R>(path: &str, context: Context, with: impl FnOnce(&[u8]) -> R) -> R {
-    let decoded = percent(path);
+fn with_normal_path<R>(parsed: Parsed<'_>, with: impl FnOnce(&[u8]) -> R) -> R {
+    let context = Context::of(parsed.scheme().as_ref(), parsed.authority().as_ref());
+    let decoded = percent_path(parsed);
     if !loses_dots(&decoded, context) {
         return with(decoded.as_bytes());
     }
@@ -88,9 +89,9 @@ fn with_normal_path<R>(path: &str, context: Context, with: impl FnOnce(&[u8]) ->
     with(out.as_bytes())
 }
 
-/// Whether two paths have the same normal form in `context`.
-fn same_path(a: &str, b: &str, context: Context) -> bool {
-    same(a, b) || with_normal_path(a, context, |a| with_normal_path(b, context, |b| same(a, b)))
+/// Whether the paths of `a` and `b` have the same normal form, where the schemes and the authorities have.
+fn same_path(a: Parsed<'_>, b: Parsed<'_>) -> bool {
+    same(a.path(), b.path()) || with_normal_path(a, |a| with_normal_path(b, |b| same(a, b)))
 }
 
 /// Whether `a` and `b` have the same syntax-based normal form, which most pairs that have it tell by their texts.
@@ -105,8 +106,9 @@ fn equivalent(a: Parsed<'_>, b: Parsed<'_>) -> bool {
 /// Most pairs are settled without a look at their components. The normal form writes the scheme and the authority
 /// first, then the rest with nothing but its escapes changed, unless a dot segment goes. So a pair whose heads agree
 /// and whose rests hold the same characters is equivalent, and one whose rests do not is not, unless a dot segment may
-/// be in them. Then the paths are compared without theirs, last, because that costs the most. A head that is more than
-/// lowercase text goes to [`same_components`].
+/// be in them. Then the paths are compared without theirs, last, because that costs the most. A DID keeps an escape that
+/// stands for the same character, so the paths of two that hold the same characters are compared too. A head that is
+/// more than lowercase text goes to [`same_components`].
 #[inline(never)]
 fn equivalent_texts(a: Parsed<'_>, b: Parsed<'_>) -> bool {
     if let Some(answer) = urn::equivalent(a, b) {
@@ -129,11 +131,9 @@ fn equivalent_texts(a: Parsed<'_>, b: Parsed<'_>) -> bool {
         }
     };
     if same_characters(a_text, b_text, from) {
-        return true;
+        return !has_did(a) || same_path(a, b);
     }
-    (may_have_dot_segments(a) || may_have_dot_segments(b))
-        && same_characters(a_text, b_text, (a.layout.path_end(), b.layout.path_end()))
-        && same_path(a.path(), b.path(), Context::of(a.scheme().as_ref(), a.authority().as_ref()))
+    (may_have_dot_segments(a) || may_have_dot_segments(b)) && same_characters(a_text, b_text, (a.layout.path_end(), b.layout.path_end())) && same_path(a, b)
 }
 
 /// Whether the schemes and the authorities have the same normal form, where that is their text in lowercase, and `None`
@@ -245,13 +245,11 @@ fn may_have_dot_segments(parsed: Parsed<'_>) -> bool {
 /// compared from the cheapest test to the dearest, so the path, which may lose dot segments, comes last.
 #[inline(never)]
 fn same_components(a: Parsed<'_>, b: Parsed<'_>) -> bool {
-    // The paths are compared only once the schemes and the authorities match, so one context serves both.
-    let context = Context::of(a.scheme().as_ref(), a.authority().as_ref());
     both(a.scheme(), b.scheme(), str::eq_ignore_ascii_case)
         && both(a.authority(), b.authority(), same_authority)
         && both(a.query(), b.query(), same_percent)
         && both(a.fragment(), b.fragment(), same_percent)
-        && same_path(a.path(), b.path(), context)
+        && same_path(a, b)
 }
 
 impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
@@ -266,7 +264,7 @@ impl<S: Deref<Target = str>, C: Charset, F: Form> Identifier<S, C, F> {
     ///
     /// Only escapes of `unreserved` ASCII decode, so `http://a/%C3%A9` is not equivalent to the IRI `http://a/é`. RFC
     /// 3987 section 5.3.2.3 aligns the two by comparing the URIs the IRIs map to, which [`to_uri`](Identifier::to_uri)
-    /// gives.
+    /// gives. A DID keeps the escape of `~`, so `did:web:example.com:%7Ea` is not equivalent to `did:web:example.com:~a`.
     ///
     /// Two URNs are compared by urn-rs, after RFC 8141 section 3.1: `urn` and the NID without regard to case, the hex
     /// digits of escapes without regard to case, and everything else byte for byte, with no escape decoded and no dot

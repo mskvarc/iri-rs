@@ -17,7 +17,7 @@ use crate::{
             Steps,
             glance::{Glance, Head, has_normal_escapes},
             host::{has_uppercase, host, is_normal_host},
-            percent::percent,
+            percent::{percent, percent_path},
         },
     },
     layout::{Layout, Parsed},
@@ -313,7 +313,7 @@ impl<'a> Pieces<'a> {
         let authority = if local { Some(AuthorityPieces::EMPTY) } else { authority };
         let context = Context::of(scheme_text.as_ref(), authority.as_ref());
         let rooted = steps == Steps::Scheme && authority.is_some() && scheme.is_some();
-        let path = percent(parsed.path());
+        let path = percent_path(parsed);
         let dots = loses_dots(&path, context);
         Pieces {
             scheme,
